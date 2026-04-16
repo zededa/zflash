@@ -51,16 +51,13 @@ BaseDialog {
         chkBeep.naturalWidth,
         chkEject.naturalWidth,
         chkTelemetry.naturalWidth,
-        chkDisableWarnings.naturalWidth,
-        chkConnectOrg.naturalWidth,
-        editRepoButton.naturalWidth,
-        clearSettingsButton.naturalWidth
+        chkDisableWarnings.naturalWidth
     ) + Style.cardPadding * 4  // Double padding: contentLayout + optionsLayout margins
-    
+
     // Register focus groups when component is ready
     Component.onCompleted: {
         // Register focus groups
-        registerFocusGroup("header", function(){ 
+        registerFocusGroup("header", function(){
             // Only include header text when screen reader is active (otherwise it's not focusable)
             if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
                 return [headerText]
@@ -68,21 +65,14 @@ BaseDialog {
             return []
         }, 0)
         registerFocusGroup("options", function(){
-            var items = [chkBeep.focusItem, chkEject.focusItem,
-                         chkDisableWarnings.focusItem, editRepoButton.focusItem]
-            // Only include secure boot key button if visible
-            if (secureBootKeyButton.visible)
-                items.push(secureBootKeyButton.focusItem)
-            items.push(chkConnectOrg.focusItem)
-            items.push(clearSettingsButton.focusItem)
-            // Telemetry pill (and its help link) sit at the bottom — see the
-            // pill's own placement comment below.
-            items.push(chkTelemetry.focusItem)
+            var items = [chkBeep.focusItem, chkEject.focusItem, chkTelemetry.focusItem]
+            // Include telemetry help link if visible
             if (chkTelemetry.helpLinkItem && chkTelemetry.helpLinkItem.visible)
                 items.push(chkTelemetry.helpLinkItem)
+            items.push(chkDisableWarnings.focusItem)
             return items
         }, 1)
-        registerFocusGroup("buttons", function(){ 
+        registerFocusGroup("buttons", function(){
             return [cancelButton, saveButton]
         }, 2)
     }
@@ -143,6 +133,18 @@ BaseDialog {
             }
 
             ImOptionPill {
+                id: chkTelemetry
+                text: qsTr("Enable anonymous statistics (telemetry)")
+                accessibleDescription: qsTr("Send anonymous usage statistics to help improve EVE OS Imager")
+                helpLabel: imageWriter.isEmbeddedMode() ? "" : qsTr("What is this?")
+                helpUrl: imageWriter.isEmbeddedMode() ? "" : "https://github.com/lf-edge/eve"
+                Layout.fillWidth: true
+                Component.onCompleted: {
+                    focusItem.activeFocusOnTab = true
+                }
+            }
+
+            ImOptionPill {
                 id: chkDisableWarnings
                 objectName: "disableWarningsToggle"
                 text: qsTr("Disable warnings")
@@ -166,110 +168,8 @@ BaseDialog {
                 }
             }
 
-            ImOptionButton {
-                id: editRepoButton
-                objectName: "editRepoButton"
-                text: qsTr("Content Repository")
-                btnText: qsTr("Edit")
-                accessibleDescription: qsTr("Change the source of operating system images between official Raspberry Pi repository and custom sources")
-                Layout.fillWidth: true
-                // Disable while write is in progress to prevent changing source during write
-                enabled: ImageWriterSingleton.writeState === ImageWriterSingleton.Idle ||
-                         ImageWriterSingleton.writeState === ImageWriterSingleton.Succeeded ||
-                         ImageWriterSingleton.writeState === ImageWriterSingleton.Failed ||
-                         ImageWriterSingleton.writeState === ImageWriterSingleton.Cancelled
-                Component.onCompleted: {
-                    focusItem.activeFocusOnTab = true
-                }
-                onClicked: {
-                    if (!repoDialog.wizardContainer) {
-                        repoDialog.wizardContainer = popup.wizardContainer
-                    }
-                    popup.close()
-                    Qt.callLater(function () {
-                        repoDialog.open()
-                    });
-                }
-            }
-
-            ImOptionButton {
-                id: secureBootKeyButton
-                objectName: "secureBootKeyButton"
-                text: qsTr("Secure Boot RSA Key")
-                btnText: rsaKeyPath.text ? qsTr("Change") : qsTr("Select")
-                accessibleDescription: qsTr("Select an RSA 2048-bit private key for signing boot images in secure boot mode")
-                Layout.fillWidth: true
-                // Only show if secure boot is available (via OS capabilities or CLI flag)
-                visible: (popup.wizardContainer && popup.wizardContainer.secureBootAvailable) ||
-                         ImageWriterSingleton.isSecureBootForcedByCliFlag() ||
-                         ImageWriterSingleton.checkSWCapability("secure_boot") ||
-                         ImageWriterSingleton.getDebugForceSecureBoot()
-                // Disable while write is in progress
-                enabled: ImageWriterSingleton.writeState === ImageWriterSingleton.Idle ||
-                         ImageWriterSingleton.writeState === ImageWriterSingleton.Succeeded ||
-                         ImageWriterSingleton.writeState === ImageWriterSingleton.Failed ||
-                         ImageWriterSingleton.writeState === ImageWriterSingleton.Cancelled
-                Component.onCompleted: {
-                    focusItem.activeFocusOnTab = true
-                }
-                onClicked: {
-                    // Prefer native file dialog via Imager's wrapper, but only if available
-                    if (ImageWriterSingleton.nativeFileDialogAvailable()) {
-                        var keyPath = ImageWriterSingleton.getNativeOpenFileName(
-                            qsTr("Select RSA Private Key"), 
-                            "", 
-                            qsTr("PEM Files (*.pem);;All Files (*)")
-                        );
-                        if (keyPath) {
-                            rsaKeyPath.text = keyPath;
-                        }
-                    } else {
-                        // Fallback to QML dialog (forced non-native)
-                        rsaKeyFileDialog.open();
-                    }
-                }
-                
-                Text {
-                    id: rsaKeyPath
-                    objectName: "rsaKeyPathField"
-                    text: ""
-                    visible: false
-                }
-            }
-
-            ImOptionPill {
-                id: chkConnectOrg
-                objectName: "connectOrgToggle"
-                text: qsTr("Raspberry Pi Connect for Organisations")
-                accessibleDescription: qsTr("Enable the organisation-level Raspberry Pi Connect registration flow. When active, the Connect wizard step collects an organisation API key and registers each provisioned device with Connect.")
-                helpLabel: ImageWriterSingleton.isEmbeddedMode() ? "" : qsTr("What is this?")
-                helpUrl: ImageWriterSingleton.isEmbeddedMode() ? "" : "https://www.raspberrypi.com/software/connect/"
-                Layout.fillWidth: true
-                Component.onCompleted: {
-                    focusItem.activeFocusOnTab = true
-                }
-            }
-
-            ImOptionButton {
-                id: clearSettingsButton
-                objectName: "clearSettingsButton"
-                text: qsTr("Saved Customisation")
-                btnText: qsTr("Clear")
-                // Disabled mid-write: clearing only wipes the persisted settings
-                // (the running write already holds its own copy), so allowing it
-                // here is confusing without changing what gets written.
-                enabled: !popup.isWriting
-                accessibleDescription: popup.isWriting
-                    ? qsTr("Clearing saved customisation is unavailable while a write is in progress")
-                    : qsTr("Remove all saved OS customisation settings such as hostname, WiFi, and user credentials")
-                Layout.fillWidth: true
-                Component.onCompleted: {
-                    focusItem.activeFocusOnTab = true
-                }
-                onClicked: {
-                    confirmClearSettings.open()
-                }
-            }
+        }
+    }
 
             // Telemetry pill is the least impactful option, so it always sits
             // at the bottom of the list — also keeps it out of the way of more
@@ -337,45 +237,13 @@ BaseDialog {
                 id: saveButton
                 objectName: "optionsSaveButton"
                 text: qsTr("Save")
-                accessibleDescription: qsTr("Save the selected options and apply them to Raspberry Pi Imager")
+                accessibleDescription: qsTr("Save the selected options and apply them to EVE OS Imager")
                 Layout.minimumWidth: Style.buttonWidthMinimum
                 activeFocusOnTab: true
                 onClicked: {
                     popup.applySettings();
                     popup.close();
                 }
-            }
-        }
-    }
-
-    RepositoryDialog {
-        id: repoDialog
-        objectName: "optionsRepoDialog"
-        parent: popup.parent
-        wizardContainer: popup.wizardContainer
-    }
-
-    // File dialog for RSA key selection (embedded mode)
-    ImFileDialog {
-        id: rsaKeyFileDialog
-        objectName: "rsaKeyFileDialog"
-        parent: popup.parent
-        anchors.centerIn: parent
-        dialogTitle: qsTr("Select RSA Private Key")
-        nameFilters: [qsTr("PEM Files (*.pem)"), qsTr("All Files (*)")]
-        Component.onCompleted: {
-            // Default to ~/.ssh. StandardPaths answers with a url, so it is
-            // made a path, extended, and made a url again.
-            var home = ImageWriterSingleton.localPathFromUrl(
-                StandardPaths.writableLocation(StandardPaths.HomeLocation))
-            var url = String(ImageWriterSingleton.fileUrlFromLocalPath(home + "/.ssh"))
-            rsaKeyFileDialog.currentFolder = url
-            rsaKeyFileDialog.folder = url
-        }
-        onAccepted: {
-            if (selectedFile && selectedFile.toString().length > 0) {
-                var filePath = ImageWriterSingleton.localPathFromUrl(selectedFile)
-                rsaKeyPath.text = filePath
             }
         }
     }
@@ -393,29 +261,6 @@ BaseDialog {
         chkTelemetry.checked = ImageWriterSingleton.getBoolSetting("telemetry");
         // Do not load from QSettings; keep ephemeral
         chkDisableWarnings.checked = popup.wizardContainer ? popup.wizardContainer.disableWarnings : false;
-        // Load secure boot RSA key path
-        var keyPath = ImageWriterSingleton.getStringSetting("secureboot_rsa_key");
-        if (keyPath) {
-            rsaKeyPath.text = keyPath;
-        }
-        // Re-bind the Secure Boot RSA Key button's visibility on every open.
-        // The dependencies here are mostly plain Q_INVOKABLE methods (not
-        // Q_PROPERTYs with NOTIFY signals), so the original declarative
-        // binding only evaluates once when the singleton dialog is created
-        // in main.qml — flipping "Force secure boot available" in Debug
-        // Options afterwards wouldn't make the picker appear without a
-        // forced re-bind here.
-        secureBootKeyButton.visible = Qt.binding(function() {
-            return (popup.wizardContainer && popup.wizardContainer.secureBootAvailable) ||
-                   ImageWriterSingleton.isSecureBootForcedByCliFlag() ||
-                   ImageWriterSingleton.checkSWCapability("secure_boot") ||
-                   ImageWriterSingleton.getDebugForceSecureBoot();
-        });
-        // Raspberry Pi Connect for Organisations is a persisted
-        // feature flag.  The API key itself lives in the wizard's
-        // Connect step (session-only) so it is never written to
-        // disk.
-        chkConnectOrg.checked = ImageWriterSingleton.getBoolSetting("connect_org_enabled");
 
         initialized = true;
         // Clear initialization flag
@@ -435,14 +280,9 @@ BaseDialog {
     function applySettings() {
         // Save settings to ImageWriter
         // Only save beep as enabled if it's actually available on this system
-        ImageWriterSingleton.setSetting("beep", chkBeep.checked && ImageWriterSingleton.isBeepAvailable());
-        ImageWriterSingleton.setSetting("eject", chkEject.checked);
-        ImageWriterSingleton.setSetting("telemetry", chkTelemetry.checked);
-        ImageWriterSingleton.setSetting("secureboot_rsa_key", rsaKeyPath.text);
-        // Feature flag only — the stored organisation API key is
-        // kept across toggles.  Use the Clear action on the Connect
-        // wizard step to remove the saved key.
-        ImageWriterSingleton.setSetting("connect_org_enabled", chkConnectOrg.checked);
+        imageWriter.setSetting("beep", chkBeep.checked && imageWriter.isBeepAvailable());
+        imageWriter.setSetting("eject", chkEject.checked);
+        imageWriter.setSetting("telemetry", chkTelemetry.checked);
         // Do not persist disable_warnings; set ephemeral flag only
         if (popup.wizardContainer)
             popup.wizardContainer.disableWarnings = chkDisableWarnings.checked;
@@ -508,7 +348,8 @@ BaseDialog {
             font.family: Style.fontFamily
             color: Style.textDescriptionColor
             Layout.fillWidth: true
-            text: qsTr("If you disable warnings, Raspberry Pi Imager will <b>not show confirmation prompts before writing images</b>. You will still be required to <b>type the exact name</b> when selecting a system drive.")
+            text: qsTr("If you disable warnings, EVE OS Imager will <b>not show confirmation prompts before writing images</b>. You will still be required to <b>type the exact name</b> when selecting a system drive.")
+            Accessible.role: Accessible.StaticText
             Accessible.name: text.replace(/<[^>]+>/g, '')  // Strip HTML tags for accessibility
         }
 
@@ -543,91 +384,5 @@ BaseDialog {
         }
     }
 
-    // Confirmation dialog for clearing saved customisation settings
-    BaseDialog {
-        id: confirmClearSettings
-        objectName: "confirmClearSettingsDialog"
-        parent: popup.contentItem
-        anchors.centerIn: parent
-
-        // Custom escape handling
-        function escapePressed() {
-            confirmClearSettings.close()
-        }
-
-        // Register focus groups when component is ready
-        Component.onCompleted: {
-            registerFocusGroup("content", function(){
-                // Only include text elements when screen reader is active (otherwise they're not focusable)
-                if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
-                    return [clearSettingsTitleText, clearSettingsDescriptionText]
-                }
-                return []
-            }, 0)
-            registerFocusGroup("buttons", function(){
-                return [clearSettingsCancelButton, clearSettingsConfirmButton]
-            }, 1)
-        }
-
-        // Dialog content
-        FocusableHeading {
-            id: clearSettingsTitleText
-            text: qsTr("Clear saved customisation?")
-            font.pointSize: Style.fontSizeHeading
-            font.family: Style.fontFamilyBold
-            font.bold: true
-            color: Style.formLabelColor
-            Layout.fillWidth: true
-        }
-
-        FocusableText {
-            id: clearSettingsDescriptionText
-            textFormat: Text.StyledText
-            wrapMode: Text.WordWrap
-            font.pointSize: Style.fontSizeDescription
-            font.family: Style.fontFamily
-            color: Style.textDescriptionColor
-            Layout.fillWidth: true
-            text: qsTr("This will remove all saved OS customisation settings such as hostname, WiFi, and user credentials.")
-            Accessible.name: text.replace(/<[^>]+>/g, '')
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Style.spacingMedium
-            Item {
-                Layout.fillWidth: true
-            }
-
-            ImButton {
-                id: clearSettingsCancelButton
-                objectName: "clearSettingsCancelButton"
-                text: CommonStrings.cancel
-                accessibleDescription: qsTr("Keep saved customisation settings and return to the options dialog")
-                activeFocusOnTab: true
-                onClicked: confirmClearSettings.close()
-            }
-
-            ImButtonRed {
-                id: clearSettingsConfirmButton
-                objectName: "clearSettingsConfirmButton"
-                text: qsTr("Clear")
-                accessibleDescription: qsTr("Remove all saved OS customisation settings permanently")
-                activeFocusOnTab: true
-                onClicked: {
-                    ImageWriterSingleton.clearSavedCustomisationSettings()
-                    if (popup.wizardContainer) {
-                        popup.wizardContainer.customizationSettings = ({})
-                        popup.wizardContainer.hostnameConfigured = false
-                        popup.wizardContainer.localeConfigured = false
-                        popup.wizardContainer.userConfigured = false
-                        popup.wizardContainer.wifiConfigured = false
-                        popup.wizardContainer.sshEnabled = false
-                    }
-                    confirmClearSettings.close()
-                    popup.close()
-                }
-            }
-        }
-    }
 }
+

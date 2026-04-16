@@ -1,60 +1,163 @@
-# Raspberry Pi Imager
+# EVE-Imager
 
-![](./screenshot.png)
+A graphical tool for writing [LF Edge EVE OS](https://github.com/lf-edge/eve) installer images to USB drives. Built on top of [Raspberry Pi Imager](https://github.com/raspberrypi/rpi-imager).
 
-Raspberry Pi Imaging Utility
+EVE-Imager downloads EVE OS releases directly from GitHub, lets you configure device settings (controller URL, network, certificates), writes the image to a USB drive, and verifies the result — all in one guided workflow.
 
-- To install on Raspberry Pi OS, use `sudo apt update && sudo apt install rpi-imager`.
-- Download the latest version for Windows, macOS and Ubuntu from the [Raspberry Pi downloads page](https://www.raspberrypi.com/software/).
+---
 
-## How to install and use Raspberry Pi Imager
+## Features
 
-Please see our [official documentation](https://www.raspberrypi.com/documentation/computers/getting-started.html#raspberry-pi-imager).
+- **Live release browser** — fetches available EVE OS versions directly from the [lf-edge/eve GitHub releases](https://github.com/lf-edge/eve/releases); no manual URL hunting required
+- **Cascading selection** — choose Version → Architecture → Hypervisor → Platform; only combinations that actually have installer assets are shown
+- **Raw and ISO support** — prefers `.installer.raw` images; falls back to `.installer.iso` when only an ISO is available for a combination
+- **Device configuration** — optionally pre-configure the device before writing:
+  - Controller URL (e.g. `zedcloud.example.zededa.net`)
+  - Network mode: DHCP or static IP (address, gateway, DNS)
+  - HTTP/HTTPS proxy
+  - Onboarding certificate and key
+  - Device serial number
+- **Local image support** — bypass the GitHub release browser and write a locally downloaded `.raw` file instead
+- **Write + verify** — streams the download directly to the USB device and verifies the written data afterwards
+- **5-step wizard** — Version → Storage → Configuration → Write → Done
+
+---
+
+## Screenshots
+
+> _Screenshots coming soon_
+
+---
+
+## Installation
+
+### macOS (build from source)
+
+Requirements: Xcode command-line tools, CMake ≥ 3.16, Qt 6.x
+
+```bash
+git clone https://github.com/michiel-zededa/eve-imager.git
+cd eve-imager
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+# Sign locally (ad-hoc, no Apple Developer account needed):
+find build/eve-imager.app \( -name "*.dylib" -o -name "*.so" \) | \
+    awk '{print length, $0}' | sort -rn | cut -d' ' -f2- | \
+    xargs -I{} codesign --force --sign - "{}"
+find build/eve-imager.app -name "*.framework" -type d | \
+    awk '{print length, $0}' | sort -rn | cut -d' ' -f2- | \
+    xargs -I{} codesign --force --sign - "{}"
+codesign --force --sign - build/eve-imager.app/Contents/MacOS/eve-imager
+codesign --force --sign - build/eve-imager.app
+open build/eve-imager.app
+```
+
+### Linux (build from source)
+
+```bash
+sudo apt install cmake qt6-base-dev qt6-declarative-dev \
+    libcurl4-openssl-dev libssl-dev libudev-dev
+git clone https://github.com/michiel-zededa/eve-imager.git
+cd eve-imager
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+sudo ./build/eve-imager   # root required for raw device access
+```
+
+### Windows
+
+Build with CMake + Qt 6 via the Qt Online Installer. Run as Administrator (raw device write access requires elevation).
+
+---
+
+## Usage
+
+1. **Version** — Select an EVE OS version from the dropdown (loaded live from GitHub). Choose architecture, hypervisor, and platform. Or switch to the _Use local image file_ tab to pick a `.raw` file you already have.
+
+2. **Storage** — Select the target USB drive. Double-check the device name and size before continuing.
+
+3. **Configuration** _(optional)_ — Enter a controller URL and any network/certificate settings you want pre-baked into the image. Leave blank to write a vanilla image.
+
+4. **Write** — Review the summary and click **Write**. EVE-Imager downloads the image (if not using a local file), streams it to the USB drive, and verifies the result.
+
+5. **Done** — Eject the USB drive and boot your target device from it.
+
+---
+
+## Supported EVE OS images
+
+EVE OS publishes installer images for:
+
+| Architecture | Hypervisor | Platform examples |
+|---|---|---|
+| amd64 | kvm | generic |
+| amd64 | k | generic (ISO only) |
+| arm64 | kvm | generic, nvidia-jp5, nvidia-jp6 |
+
+> **Note:** ISO images (`amd64.k.generic`) can be written to USB as bootable installers, but device configuration (controller URL, network settings) cannot be applied to ISO images — only to `.raw` images.
+
+---
+
+## Configuration details
+
+When you fill in the Configuration step, EVE-Imager writes the following files to the `CONFIG` FAT partition on the USB drive before ejecting:
+
+| File | Description |
+|---|---|
+| `server` | Controller URL (e.g. `zedcloud.example.zededa.net`) |
+| `network.conf` | Static IP settings (omitted if DHCP) |
+| `proxy.conf` | Proxy URL (omitted if empty) |
+| `onboard.cert.pem` | Onboarding certificate |
+| `onboard.key.pem` | Onboarding private key |
+| `soft_serial` | Device serial number override |
+
+---
 
 ## Development
 
-To build Raspberry Pi Imager from source-code, see our separate instructions in [CONTRIBUTING.md](./CONTRIBUTING.md)
+### Project structure
 
-For the Linux release pipeline — the rootless, multi-architecture chroot build that produces the AppImages and `.deb` packages — see [doc/linux-build.md](./doc/linux-build.md).
+```
+src/
+├── evereleasefetcher.{h,cpp}     # GitHub Releases API client
+├── eveconfigurator.{h,cpp}       # Writes EVE config to CONFIG partition
+├── devicewrapperfatpartition.*   # FAT12/16/32 partition read/write
+├── imagewriter.{h,cpp}           # Core download + write engine
+├── wizard/
+│   ├── WizardContainer.qml       # 5-step wizard shell + sidebar
+│   ├── EveVersionStep.qml        # Step 0: version / image selection
+│   ├── StorageSelectionStep.qml  # Step 1: USB drive picker
+│   ├── EveCustomizationStep.qml  # Step 2: controller + network config
+│   ├── WritingStep.qml           # Step 3: progress + write
+│   └── DoneStep.qml              # Step 4: completion
+└── Style.qml                     # ZEDEDA brand colours + layout constants
+```
 
-## Other notes
+### Building for development
 
-### Custom repository
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build
+```
 
-If the application is started with "--repo [your own URL]" it will use a custom image repository.
-So can simply create another 'start menu shortcut' to the application with that parameter to use the application with your own images.
+### Running with debug logging
 
-### Anonymous metrics (telemetry)
+```bash
+sudo ./build/eve-imager.app/Contents/MacOS/eve-imager --log-file /tmp/eve-imager.log
+```
 
-#### Why and what
+---
 
-In order to understand usage of the application (e.g. uptake of Raspberry Pi Imager versions and which images and operating systems are most popular), Raspberry Pi Imager collects anonymous metrics (telemetry) by default. These metrics are used to prioritise and justify work on the Raspberry Pi Imager, and contain the following information:
+## Based on
 
-- The URL of the OS you have selected
-- The category of the OS you have selected
-- The observed name of the OS you have selected
-- The version of Raspberry Pi Imager
-- A flag to say if Raspberry Pi Imager is being used on the Desktop or as part of the Network Installer
-- The host operating system version (e.g. Windows 11)
-- The host operating system architecture (e.g. arm64, x86_64)
-- The host operating system locale name (e.g. en-GB)
+EVE-Imager is a fork of [Raspberry Pi Imager](https://github.com/raspberrypi/rpi-imager) (Apache 2.0).  
+The core write engine, FAT partition handling, and cross-platform build system are inherited from that project.
 
-If the Raspberry Pi Imager is being run a part of the Network Installer, Imager will also collect the revision of Raspberry Pi it is running on.
+---
 
-#### Where is it stored
+## License
 
-This web service is hosted by [Heroku](https://www.heroku.com) and only stores an incrementing counter using a [Redis Sorted Set](https://redis.io/topics/data-types#sorted-sets) for each URL, operating system name and category per day in the `eu-west-1` region and does not associate any personal data with those counts. This allows us to query the number of downloads over time and nothing else.
+Apache License 2.0 — see [LICENSE](./LICENSE) for details.
 
-The last 1,500 requests to the service are logged for one week before expiring as this is the [minimum log retention period for Heroku](https://devcenter.heroku.com/articles/logging#log-history-limits).
-
-#### Viewing the data
-
-As the data is stored in aggregate form, only aggregate data is available to any viewer. See what we see at: [rpi-imager-stats](https://rpi-imager-stats.raspberrypi.com)
-
-#### Opting out
-
-The most convenient way to opt-out of anonymous metric collection is via the Raspberry Pi Imager UI:
-
-- Select "App Options"
-- Untoggle "Enable anonymous statistics (telemetry) collection"
-- Press "Save"
+Copyright (C) 2020 Raspberry Pi Ltd (original)  
+Copyright (C) 2025 ZEDEDA, Inc. (EVE-Imager additions)

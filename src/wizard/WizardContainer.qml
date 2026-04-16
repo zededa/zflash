@@ -1,6 +1,14 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
- * Copyright (C) 2020 Raspberry Pi Ltd
+ * Copyright (C) 2025 ZEDEDA, Inc.
+ *
+ * EVE OS Imager — main wizard container.
+ * Five sequential steps:
+ *   0  EveVersionStep      — choose EVE version / local image
+ *   1  StorageSelectionStep — pick target drive
+ *   2  EveCustomizationStep — controller URL, network, certs
+ *   3  WritingStep          — write + verify progress
+ *   4  DoneStep             — completion screen
  */
 pragma ComponentBehavior: Bound
 
@@ -13,165 +21,107 @@ import RpiImager
 
 Item {
     id: root
-    
+
+    required property ImageWriter imageWriter
     property int sidebarWidthValue: Style.sidebarWidth
-    // Show landing language selection step at startup
-    property bool showLanguageSelection: false
-    // Reference to the full-window overlay root for dialog parenting
+    property var optionsPopup: null
     property var overlayRootRef: null
-    // Expose network info text for embedded mode status updates
     property string networkInfoText: ""
-    
-    // Track whether we have network connectivity (derived from OS list availability)
-    // This updates reactively when OS list becomes available after a retry
-    readonly property bool hasNetworkConnectivity: !ImageWriterSingleton.isOsListUnavailable
-    
-    // Current wizard step - initialized in Component.onCompleted based on network state.
-    // NOT a binding, so it won't auto-change when hasNetworkConnectivity changes.
-    // The onOsListUnavailableChanged handler manages the offline→online transition.
+
+    // ── Step index constants ──────────────────────────────────────────────
+    readonly property int stepEveVersion:        0
+    readonly property int stepStorageSelection:  1
+    readonly property int stepEveCustomization:  2
+    readonly property int stepWriting:           3
+    readonly property int stepDone:              4
+    readonly property int totalSteps:            5
+
+    // Current step — starts at 0, driven by nextStep() / previousStep()
     property int currentStep: 0
-    readonly property int totalSteps: 14
-    
-    // The furthest step walked to; the sidebar jumps no further forward.
-    property int furthestStep: 0
-    
-    // Track writing state — derived from the C++ state machine
+
+    // Sidebar label for each step
+    readonly property var stepNames: [
+        qsTr("Version"),
+        qsTr("Storage"),
+        qsTr("Configuration"),
+        qsTr("Write"),
+        qsTr("Done")
+    ]
+
+    // ── Write state (derived from C++ state machine) ─────────────────────
     readonly property bool isWriting: {
         var s = ImageWriterSingleton.writeState
         return s === ImageWriterSingleton.Preparing || s === ImageWriterSingleton.Writing ||
                s === ImageWriterSingleton.Verifying || s === ImageWriterSingleton.Finalizing ||
                s === ImageWriterSingleton.Cancelling
     }
-    
-    // Track if we're in "write another" flow (skip to writing step after storage selection)
-    property bool writeAnotherMode: false
-    
-    // Track selections for display in summary
-    property string selectedDeviceName: ""
-    property string selectedOsName: ""
+
+    // ── Step unlock tracking ──────────────────────────────────────────────
+    // Bit N is set when step N becomes navigable (user has passed through it).
+    property int permissibleStepsBitmap: 1   // step 0 always open
+
+    function markStepPermissible(stepIndex) {
+        permissibleStepsBitmap |= (1 << stepIndex)
+    }
+    function isStepPermissible(stepIndex) {
+        return (permissibleStepsBitmap & (1 << stepIndex)) !== 0
+    }
+    function invalidateStepsFrom(fromStepIndex) {
+        var mask = (1 << fromStepIndex) - 1
+        permissibleStepsBitmap &= mask
+    }
+
+    // ── Selections (displayed in WritingStep summary) ─────────────────────
+    property string selectedOsName: ""        // e.g. "EVE OS 12.5.0 amd64/kvm/generic"
     property string selectedStorageName: ""
-    // Two images, or two drives, can share a name.
-    property string selectedOsId: ""
-    property string selectedStorageDevice: ""
 
-    property bool supportsSerialConsoleOnly: false
-    property bool supportsUsbGadget: false
-    
-    // Track customizations that were actually configured
-    property bool hostnameConfigured: false
-    property bool localeConfigured: false
-    property bool userConfigured: false
-    property bool wifiConfigured: false
-    property bool sshEnabled: false
-    property bool secureBootEnabled: false
-    property bool piConnectEnabled: false
-    // Whether selected OS supports Raspberry Raspberry Pi Connect customization
-    property bool piConnectAvailable: false
-    // Whether the current write target is a fastboot storage device.
-    // Set by StorageSelectionStep on selection; consumed by the
-    // Pi Connect customisation step to choose between device-identity
-    // registration (fastboot) and auth-key minting (everything else).
-    property bool targetIsFastboot: false
+    // ── EVE version / image selection ─────────────────────────────────────
+    property string eveVersion: ""            // e.g. "12.5.0"
+    property string eveArch: "amd64"          // amd64 | arm64 | riscv64
+    property string eveHypervisor: "kvm"      // kvm | xen
+    property string evePlatform: "generic"    // generic | nvidia-jp5 | …
+    property string eveLocalImagePath: ""     // set when user picks a local .raw file
+    property bool   useLocalImage: false
+    property string eveDownloadUrl: ""        // resolved by EveVersionStep.syncState()
+    property int    eveDownloadSize: 0        // file size in bytes (for progress bar)
+    property bool   eveIsIsoImage: false      // true = ISO asset (no config customization)
 
-    // Raspberry Pi Connect for Organisations — session-only credentials.
-    // Held in the wizard container (never persisted) so they survive
-    // step navigation within a session.  Copied into ImageWriter on
-    // Next so they are available to the fastboot flash thread.
-    property string connectOrgApiKey: ""
-    property string connectOrgDescription: ""
-    // Whether selected OS supports Secure Boot signing
-    property bool secureBootAvailable: false
-    // Whether selected OS supports passwordless sudo configuration
-    property bool passwordlessSudoAvailable: false
-    // Whether selected OS must be written with a user account (user_required)
-    property bool userRequired: false
-    // Whether selected OS names a licence to accept (eula_url), and whether
-    // the user has accepted the text fetched for it
-    property bool eulaRequired: false
-    property bool eulaAccepted: false
-    // Whether secure boot key is configured in App Options
-    property bool secureBootKeyConfigured: false
-
-    // Interfaces & Features
-    property bool ccRpiAvailable: false
-    property bool ifAndFeaturesAvailable: false  // Whether any interface/feature capabilities are available
-    property bool ifI2cEnabled: false
-    property bool ifSpiEnabled: false
-    property bool if1WireEnabled: false
-    // "Disabled" | "Default" | "Console & Hardware" | "Console" | "Hardware" | ""
-    property string ifSerial: ""
-    property bool featUsbGadgetEnabled: false
-
-    // Ephemeral per-run setting: do not persist across runs
-    property bool disableWarnings: false
-    // Whether the selected OS supports customisation (init_format present)
-    property bool customizationSupported: true
-    
-    // Conserved customization settings object - runtime state passed to generator
-    // This is the single source of truth for what customizations will be applied
-    // Individual steps read from and write to this object
-    property var customizationSettings: ({})
-    
-    // Snapshot of customization flags captured when write completes, for display on completion screen
-    // This readonly snapshot preserves the state even after token/flags are cleared
-    property var completionSnapshot: ({
-        customizationSupported: false,
-        hostnameConfigured: false,
-        localeConfigured: false,
-        userConfigured: false,
-        wifiConfigured: false,
-        sshEnabled: false,
-        piConnectEnabled: false,
-        ifI2cEnabled: false,
-        ifSpiEnabled: false,
-        if1WireEnabled: false,
-        ifSerial: "",
-        featUsbGadgetEnabled: false
+    // ── EVE device configuration ──────────────────────────────────────────
+    property var eveConfig: ({
+        controllerUrl:   "",
+        networkMode:     "dhcp",   // "dhcp" | "static"
+        staticIp:        "",
+        gateway:         "",
+        dns:             "",
+        proxyUrl:        "",
+        onboardCertPath: "",
+        onboardKeyPath:  "",
+        deviceSerial:    ""
     })
-    
-    // Wizard steps enum
-    // Language selection is -1 (special pre-step, only shown when showLanguageSelection is true)
-    readonly property int stepLanguageSelection: -1
-    readonly property int stepDeviceSelection: 0
-    readonly property int stepOSSelection: 1
-    // Shown only for an OS with a licence; drawn under the OS sidebar row
-    readonly property int stepEulaAcceptance: 2
-    readonly property int stepStorageSelection: 3
-    readonly property int stepHostnameCustomization: 4
-    readonly property int stepLocaleCustomization: 5
-    readonly property int stepUserCustomization: 6
-    readonly property int stepWifiCustomization: 7
-    readonly property int stepRemoteAccess: 8
-    readonly property int stepSecureBootCustomization: 9
-    readonly property int stepPiConnectCustomization: 10
-    readonly property int stepIfAndFeatures: 11
-    readonly property int stepWriting: 12
-    readonly property int stepDone: 13
-    
+    property bool eveConfigured: false
+
+    // "Write another" mode — skip straight to WritingStep after storage re-selection
+    property bool writeAnotherMode: false
+
+    // Ephemeral per-run preference: suppress confirmation dialogs for this session
+    property bool disableWarnings: false
+
     signal wizardCompleted()
-    signal updatePopupRequested(url updateUrl, string version)
-    // Emitted when the user clicks "App Options". main.qml owns the dialog and
-    // constructs it lazily on first request, so it stays off the startup path.
-    signal appOptionsRequested()
-    
-    // Focus anchor for global keyboard navigation
+
+    // ── Focus anchor for global Tab key handling ──────────────────────────
     Item {
         id: focusAnchor
         focus: true
         Keys.onPressed: (event) => {
             if (event.key === Qt.Key_Tab) {
-                var currentStep = wizardStack.currentItem
-                if (currentStep && typeof currentStep.getNextFocusableElement === 'function') {
+                var currentStepItem = wizardStack.currentItem
+                if (currentStepItem && typeof currentStepItem.getNextFocusableElement === 'function') {
                     if (event.modifiers & Qt.ShiftModifier) {
-                        var prevElement = currentStep.getPreviousFocusableElement(null)
-                        if (prevElement && typeof prevElement.forceActiveFocus === 'function') {
-                            prevElement.forceActiveFocus()
-                        }
+                        var prev = currentStepItem.getPreviousFocusableElement(null)
+                        if (prev) prev.forceActiveFocus()
                     } else {
-                        var nextElement = currentStep.getNextFocusableElement(null)
-                        if (nextElement && typeof nextElement.forceActiveFocus === 'function') {
-                            nextElement.forceActiveFocus()
-                        }
+                        var next = currentStepItem.getNextFocusableElement(null)
+                        if (next) next.forceActiveFocus()
                     }
                     event.accepted = true
                 }
@@ -180,30 +130,7 @@ Item {
     }
 
     Component.onCompleted: {
-        // Set initial step based on language selection preference and network connectivity at startup.
-        // Language selection step is shown first if requested, then device selection (if online) or OS selection (if offline).
-        if (showLanguageSelection) {
-            currentStep = stepLanguageSelection
-        } else if (hasNetworkConnectivity) {
-            currentStep = stepDeviceSelection
-        } else {
-            currentStep = stepOSSelection
-        }
-        
-        // Default to disabling warnings in embedded mode (per-run, non-persistent)
-        if (ImageWriterSingleton && ImageWriterSingleton.isEmbeddedMode()) {
-            disableWarnings = true
-        }
-        
-        // Initialize customizationSettings from persistent storage
-        // Each step can then read from this and update it as needed
-        if (ImageWriterSingleton) {
-            customizationSettings = ImageWriterSingleton.getSavedCustomisationSettings()
-
-            // Check if secure boot RSA key is configured
-            var rsaKeyPath = ImageWriterSingleton.getStringSetting("secureboot_rsa_key")
-            secureBootKeyConfigured = (rsaKeyPath && rsaKeyPath.length > 0)
-
+        if (imageWriter) {
             // Restore persisted sidebar width
             var savedWidth = ImageWriterSingleton.getStringSetting("sidebarWidth")
             if (savedWidth) {
@@ -211,51 +138,8 @@ Item {
             }
         }
     }
-    
-    // Handle OS list availability changes
-    Connections {
-        target: ImageWriterSingleton
-        function onOsListUnavailableChanged() {
-            // When OS list becomes available after starting offline, navigate to device
-            // selection so the user can choose their target device (now that the list is available).
-            // Guard: don't interrupt an active write operation.
-            if (root.hasNetworkConnectivity && root.currentStep === root.stepOSSelection && !root.isWriting) {
-                console.log("OS list now available - navigating to device selection")
-                root.jumpToStep(root.stepDeviceSelection)
-            }
-        }
-    }
 
-    // Wizard step names for sidebar (grouped for cleaner display)
-    // When offline, skip Device selection
-    readonly property var stepNames: hasNetworkConnectivity ? [
-        qsTr("Device"),
-        qsTr("OS"), 
-        qsTr("Storage"),
-        qsTr("Customisation"),
-        qsTr("Writing"),
-        qsTr("Done")
-    ] : [
-        qsTr("OS"), 
-        qsTr("Storage"),
-        qsTr("Customisation"),
-        qsTr("Writing"),
-        qsTr("Done")
-    ]
-    
-    readonly property int firstCustomizationStep: stepHostnameCustomization
-
-    // The sidebar row the customisation group occupies.
-    //
-    // Not a constant, which is what four places used to assume by writing 3.
-    // The board row is absent when there is no OS list to have boards for,
-    // and every row below it moves up one -- so with no network the
-    // customisation substeps were drawn under "Writing", the Customisation
-    // heading had none, and an OS that cannot be customised greyed out the
-    // Writing row instead. Offline is exactly when that happens, because an
-    // OS list that never arrived is what removes the board row.
-    readonly property int customizationSidebarIndex: getSidebarIndex(firstCustomizationStep)
-
+    // ── Sidebar helpers ───────────────────────────────────────────────────
     function clampSidebarWidth(width) {
         // Anything that is not a finite number goes through Math.min/max
         // untouched and lands in sidebarWidthValue -- an int property, where
@@ -272,210 +156,70 @@ Item {
         return Math.max(Style.sidebarMinWidth,
                         Math.min(Style.sidebarMaxWidth, asNumber))
     }
-
     function saveSidebarWidth(width) {
-        if (ImageWriterSingleton) {
-            ImageWriterSingleton.setSetting("sidebarWidth", width.toString())
+        if (imageWriter) imageWriter.setSetting("sidebarWidth", width.toString())
+    }
+
+    // Sidebar index === step index (1:1 mapping for EVE's flat 5-step flow)
+    function getSidebarIndex(wizardStep) { return wizardStep }
+    function getWizardStepFromSidebarIndex(sidebarIndex) { return sidebarIndex }
+
+    // ── Navigation ────────────────────────────────────────────────────────
+    function nextStep() {
+        if (root.currentStep >= root.totalSteps - 1) return
+
+        var next = root.currentStep + 1
+
+        // "Write another" mode: jump directly to Writing after storage re-selection
+        if (writeAnotherMode && root.currentStep === stepStorageSelection) {
+            next = stepWriting
+            writeAnotherMode = false
+        }
+
+        markStepPermissible(next)
+        root.currentStep = next
+        var comp = getStepComponent(next)
+        if (comp) { wizardStack.clear(); wizardStack.push(comp) }
+    }
+
+    function previousStep() {
+        if (root.currentStep <= 0) return
+        root.currentStep--
+        var comp = getStepComponent(root.currentStep)
+        if (comp) { wizardStack.clear(); wizardStack.push(comp) }
+    }
+
+    function jumpToStep(stepIndex) {
+        if (stepIndex < 0 || stepIndex >= root.totalSteps) return
+        root.currentStep = stepIndex
+        var comp = getStepComponent(stepIndex)
+        if (comp) { wizardStack.clear(); wizardStack.push(comp) }
+    }
+
+    function invalidateVersionDependentSteps() {
+        invalidateStepsFrom(stepStorageSelection)
+        selectedStorageName = ""
+        eveConfigured = false
+    }
+
+    // ── Step component lookup ─────────────────────────────────────────────
+    function getStepComponent(stepIndex) {
+        switch (stepIndex) {
+            case stepEveVersion:        return eveVersionStep
+            case stepStorageSelection:  return storageSelectionStep
+            case stepEveCustomization:  return eveCustomizationStep
+            case stepWriting:           return writingStep
+            case stepDone:              return doneStep
+            default:                    return null
         }
     }
 
-    // Helper function to map wizard step to sidebar index
-    function getSidebarIndex(wizardStep) {
-        // When offline, device selection is skipped, so adjust indices
-        var offset = hasNetworkConnectivity ? 0 : -1
-        
-        if (wizardStep === stepDeviceSelection) {
-            // Device is at index 0 when online, not shown when offline
-            return hasNetworkConnectivity ? 0 : -1
-        } else if (wizardStep === stepOSSelection || wizardStep === stepEulaAcceptance) {
-            return hasNetworkConnectivity ? 1 : 0
-        } else if (wizardStep === stepStorageSelection) {
-            return hasNetworkConnectivity ? 2 : 1
-        } else if (wizardStep >= firstCustomizationStep && wizardStep <= getLastCustomizationStep()) {
-            return hasNetworkConnectivity ? 3 : 2 // Customization group
-        } else if (wizardStep === stepWriting) {
-            return hasNetworkConnectivity ? 4 : 3 // Writing
-        } else if (wizardStep === stepDone) {
-            return hasNetworkConnectivity ? 5 : 4 // Done
-        }
-        return 0
-    }
-
-    function getLastCustomizationStep() {
-        return (ccRpiAvailable && ifAndFeaturesAvailable)
-            ? stepIfAndFeatures
-            : piConnectAvailable
-                ? stepPiConnectCustomization
-                : secureBootAvailable
-                    ? stepSecureBootCustomization
-                    : stepRemoteAccess
-    }
-
-    function getCustomizationSubstepLabels() {
-        return offeredCustomisationSteps().map(function(entry) { return entry.label })
-    }
-
-    function isCustomizationSubstepConfigured(subIndex) {
-        var entry = offeredCustomisationSteps()[subIndex]
-        if (!entry)
-            return false
-        if (entry.step === stepIfAndFeatures)
-            return ifI2cEnabled || ifSpiEnabled || if1WireEnabled || (ifSerial !== "" && ifSerial !== "Disabled") || featUsbGadgetEnabled
-        return root[entry.flag]
-    }
-
-    // Session state by what it depends on, with defaults. Every reset goes
-    // through resetScopes(), so this is all that can be forgotten.
-    readonly property var scopeDefaults: ({
-        device: {
-            selectedDeviceName: "",
-            supportsSerialConsoleOnly: false,
-            supportsUsbGadget: false
-        },
-        os: {
-            selectedOsId: "",
-            selectedOsName: "",
-            customizationSupported: true,
-            piConnectAvailable: false,
-            secureBootAvailable: false,
-            passwordlessSudoAvailable: false,
-            userRequired: false,
-            eulaRequired: false,
-            eulaAccepted: false,
-            ccRpiAvailable: false,
-            ifAndFeaturesAvailable: false
-        },
-        storage: {
-            selectedStorageDevice: "",
-            selectedStorageName: "",
-            targetIsFastboot: false
-        },
-        customisation: {
-            hostnameConfigured: false,
-            localeConfigured: false,
-            userConfigured: false,
-            wifiConfigured: false,
-            sshEnabled: false,
-            secureBootEnabled: false,
-            piConnectEnabled: false,
-            ifI2cEnabled: false,
-            ifSpiEnabled: false,
-            if1WireEnabled: false,
-            ifSerial: "",
-            featUsbGadgetEnabled: false
-        }
-    })
-
-    function resetScopes(names) {
-        for (var i = 0; i < names.length; i++) {
-            var defaults = scopeDefaults[names[i]]
-            for (var key in defaults)
-                root[key] = defaults[key]
-            // The writer holds its own copy.
-            if (names[i] === "os")
-                ImageWriterSingleton.setSrc("")
-            else if (names[i] === "storage")
-                ImageWriterSingleton.setDst("", 0)
-        }
-    }
-
-    function clearStorage() {
-        resetScopes(["storage"])
-    }
-
-    // A first choice is not a change, and a handler is not told the old value.
-    property var lastChoice: ({ device: "", os: "" })
-
-    function noteChoice(kind, now, step, downstream) {
-        var before = lastChoice[kind]
-        lastChoice[kind] = now
-        if (before !== "" && before !== now) {
-            furthestStep = Math.min(furthestStep, step)
-            resetScopes(downstream)
-        }
-    }
-
-    function isStepOffered(step) {
-        switch (step) {
-        case stepDeviceSelection: return hasNetworkConnectivity
-        case stepEulaAcceptance: return eulaRequired
-        case stepSecureBootCustomization: return customizationSupported && secureBootAvailable
-        case stepPiConnectCustomization: return customizationSupported && piConnectAvailable
-        case stepIfAndFeatures: return customizationSupported && ccRpiAvailable && ifAndFeaturesAvailable
-        }
-        if (step >= firstCustomizationStep && step < stepWriting)
-            return customizationSupported
-        return step >= 0 && step < totalSteps
-    }
-
-    function prerequisitesMet(step) {
-        if (step > stepDeviceSelection && hasNetworkConnectivity && selectedDeviceName === "")
-            return false
-        if (step > stepOSSelection && selectedOsName === "")
-            return false
-        if (step > stepEulaAcceptance && eulaRequired && !eulaAccepted)
-            return false
-        if (step > stepStorageSelection && selectedStorageName === "")
-            return false
-        return true
-    }
-
-    // For the sidebar. Forward stops short of Writing: only Next stages the
-    // customisation it writes.
-    function isStepReachable(step) {
-        if (!isStepOffered(step))
-            return false
-        if (step <= currentStep)
-            return true
-        return step <= furthestStep && step < stepWriting && prerequisitesMet(step)
-    }
-
-    readonly property var customisationSteps: [
-        { step: stepHostnameCustomization, label: qsTr("Hostname"), flag: "hostnameConfigured" },
-        { step: stepLocaleCustomization, label: qsTr("Localisation"), flag: "localeConfigured" },
-        { step: stepUserCustomization, label: qsTr("User"), flag: "userConfigured" },
-        { step: stepWifiCustomization, label: qsTr("Wi‑Fi"), flag: "wifiConfigured" },
-        { step: stepRemoteAccess, label: qsTr("Remote access"), flag: "sshEnabled" },
-        { step: stepSecureBootCustomization, label: qsTr("Secure Boot"), flag: "secureBootEnabled" },
-        { step: stepPiConnectCustomization, label: qsTr("Raspberry Pi Connect"), flag: "piConnectEnabled" },
-        { step: stepIfAndFeatures, label: qsTr("Interfaces & Features"), flag: "" }
-    ]
-
-    function offeredCustomisationSteps() {
-        return customisationSteps.filter(function(entry) { return isStepOffered(entry.step) })
-    }
-
-    function getWizardStepFromSidebarIndex(sidebarIndex) {
-        // When offline, device selection is not shown, so indices shift
-        if (hasNetworkConnectivity) {
-            switch (sidebarIndex) {
-                case 0: return stepDeviceSelection
-                case 1: return stepOSSelection
-                case 2: return stepStorageSelection
-                case 3: return firstCustomizationStep
-                case 4: return stepWriting
-                case 5: return stepDone
-                default: return stepDeviceSelection
-            }
-        } else {
-            // Offline: no device selection in sidebar
-            switch (sidebarIndex) {
-                case 0: return stepOSSelection
-                case 1: return stepStorageSelection
-                case 2: return firstCustomizationStep
-                case 3: return stepWriting
-                case 4: return stepDone
-                default: return stepOSSelection
-            }
-        }
-    }
-    
-    // Main horizontal layout
+    // ── Main layout ───────────────────────────────────────────────────────
     RowLayout {
         anchors.fill: parent
         spacing: 0
-        
-        // Sidebar
+
+        // ── Sidebar ──────────────────────────────────────────────────────
         Rectangle {
             id: sidebar
             Layout.preferredWidth: root.sidebarWidthValue
@@ -485,7 +229,7 @@ Item {
             color: Style.sidebarBackgroundColour
             border.color: Style.sidebarBorderColour
             border.width: 0
-            
+
             Flickable {
                 id: sidebarScroll
                 clip: true
@@ -502,198 +246,122 @@ Item {
                     id: sidebarColumn
                     width: parent.width
                     spacing: Style.spacingXSmall
-                    // Add right margin when scrollbar is visible to prevent overlap
-                    // Unconditional: SelectionListView.qml records why the
-                    // conditional form fed back into the layout.
-                    anchors.rightMargin: Style.scrollBarWidth
-                
-                // Header
-                Text {
-                    id: sidebarHeader
-                    text: qsTr("Setup steps")
-                    font.pointSize: Style.fontSizeHeading
-                    font.family: Style.fontFamilyBold
-                    font.bold: true
-                    color: Style.sidebarTextOnInactiveColor
-                    Layout.fillWidth: true
-                    Layout.bottomMargin: Style.spacingSmall
-                    Accessible.role: Accessible.Heading
-                    Accessible.name: text
-                }
-                
-                // Step list
-                Repeater {
-                    id: stepRepeater
-                    objectName: "sidebarStepRepeater"
-                    model: root.stepNames
+                    anchors.rightMargin: (sidebarScroll.contentHeight > sidebarScroll.height ? Style.scrollBarWidth : 0)
 
-                    Rectangle {
-                        id: stepItem
-                        required property int index
-                        required property var modelData
+                    // Header
+                    Text {
+                        text: qsTr("Setup steps")
+                        font.pointSize: Style.fontSizeHeading
+                        font.family: Style.fontFamilyBold
+                        font.bold: true
+                        color: Style.sidebarTextOnInactiveColor
                         Layout.fillWidth: true
-                        Layout.preferredHeight: sublistContainer.visible
-                            ? (Style.sidebarItemHeight + Style.spacingXXSmall + sublistContainer.implicitHeight)
-                            : Style.sidebarItemHeight
-                        color: Style.transparent
-                        border.color: Style.transparent
-                        border.width: 0
-                        radius: 0
-                        property int _targetStep: root.getWizardStepFromSidebarIndex(stepItem.index)
-                        property bool isClickable: !root.isWriting && root.isStepReachable(_targetStep)
- 
-                        // Header band with active background/border
+                        Layout.bottomMargin: Style.spacingSmall
+                        Accessible.role: Accessible.Heading
+                        Accessible.name: text
+                    }
+
+                    // Step list
+                    Repeater {
+                        id: stepRepeater
+                        model: root.stepNames
+
                         Rectangle {
-                            id: headerRect
-                            objectName: "sidebarStepHeader"
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            height: Style.sidebarItemHeight
-                            color: stepItem.index === root.getSidebarIndex(root.currentStep) ? Style.sidebarActiveBackgroundColor : Style.transparent
-                            border.color: stepItem.index === root.getSidebarIndex(root.currentStep) ? Style.sidebarActiveBackgroundColor : Style.transparent
-                            border.width: 1
-                            radius: Style.cornerRadius(Style.sidebarItemBorderRadius)
-                            antialiasing: true  // Smooth edges at non-integer scale factors
-                            clip: true  // Prevent content overflow at non-integer scale factors
+                            id: stepItem
+                            required property int index
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Style.sidebarItemHeight
+                            color: Style.transparent
+                            radius: 0
 
-                            MouseArea {
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                enabled: stepItem.isClickable
-                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                onClicked: {
-                                    if (stepItem.isClickable)
-                                        root.jumpToStep(stepItem._targetStep)
-                                }
+                            property int _targetStep: root.getWizardStepFromSidebarIndex(stepItem.index)
+                            property bool isActive: stepItem.index === root.getSidebarIndex(root.currentStep)
+                            property bool isClickable: {
+                                if (root.isWriting) return false
+                                var bit = 1 << _targetStep
+                                return (root.permissibleStepsBitmap & bit) !== 0 || _targetStep < root.currentStep
                             }
-                            RowLayout {
+
+                            Rectangle {
+                                id: headerRect
                                 anchors.fill: parent
-                                anchors.margins: Style.spacingSmall
-                                spacing: Style.spacingTiny
-                                MarqueeText {
-                                    Layout.fillWidth: true
-                                    Layout.alignment: Qt.AlignVCenter
-                                    text: stepItem.modelData
-                                    font.pointSize: Style.fontSizeSidebarItem
-                                    font.family: Style.fontFamily
-                                    color: (stepItem.index > root.getSidebarIndex(root.currentStep) || (stepItem.index === root.customizationSidebarIndex && !root.customizationSupported))
-                                               ? Style.formLabelDisabledColor
-                                               : (stepItem.index === root.getSidebarIndex(root.currentStep)
-                                                   ? Style.sidebarTextOnActiveColor
-                                                   : Style.sidebarTextOnInactiveColor)
-                                }
-                            }
-                        }
- 
-                        // Inline customization sub-steps under the 'Customization' item
-                        Column {
-                            id: sublistContainer
-                            anchors.top: headerRect.bottom
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.topMargin: Style.spacingXXSmall
-                            x: Style.spacingExtraLarge
-                            width: parent.width - Style.spacingExtraLarge
-                            spacing: Style.spacingXXSmall
-                            visible: stepItem.index === root.customizationSidebarIndex && root.customizationSupported && root.currentStep >= root.stepStorageSelection
+                                color: stepItem.isActive ? Style.sidebarActiveBackgroundColor : Style.transparent
+                                border.color: stepItem.isActive ? Style.sidebarActiveBackgroundColor : Style.transparent
+                                border.width: 1
+                                radius: root.imageWriter.isEmbeddedMode() ? Style.sidebarItemBorderRadiusEmbedded : Style.sidebarItemBorderRadius
+                                antialiasing: true
+                                clip: true
 
-                            Repeater {
-                                model: root.getCustomizationSubstepLabels()
-                                Rectangle {
-                                    id: subItem
-                                    // Named so a test can find one row of the
-                                    // customisation sublist. There is one per
-                                    // label, so callers match on modelData.
-                                    objectName: "sidebarSubstep"
-                                    required property int index
-                                    required property var modelData
-                                    width: sublistContainer ? sublistContainer.width : 0
-                                    height: Style.sidebarSubItemHeight
-                                    radius: Style.cornerRadius(Style.sidebarItemBorderRadius)
-                                    color: Style.transparent
-                                    border.color: Style.transparent
-                                    border.width: 0
-                                    antialiasing: true  // Smooth edges at non-integer scale factors
-
-                                    readonly property var entry: root.offeredCustomisationSteps()[subItem.index]
-                                    readonly property int step: entry ? entry.step : -1
-                                    property bool isCurrentStep: step === root.currentStep
-                                    property bool isConfigured: root.isCustomizationSubstepConfigured(subItem.index)
-                                    property bool isClickable: !root.isWriting && step !== root.currentStep && root.isStepReachable(step)
-
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        enabled: subItem.isClickable
-                                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                        onClicked: root.jumpToStep(subItem.step)
-                                    }
-                                    RowLayout {
-                                        anchors.left: parent.left
-                                        anchors.right: parent.right
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        anchors.margins: Style.spacingSmall
-                                        anchors.leftMargin: Style.spacingMedium
-                                        MarqueeText {
-                                            id: subLabel
-                                            objectName: "sidebarSubstepLabel"
-                                            Layout.fillWidth: true
-                                            Layout.alignment: Qt.AlignVCenter
-                                            text: subItem.modelData
-                                            font.pointSize: Style.fontSizeCaption
-                                            font.family: Style.fontFamily
-                                            font.bold: subItem.isConfigured
-                                            font.underline: subItem.isCurrentStep
-                                            color: (!root.customizationSupported || !subItem.isClickable)
-                                                       ? Style.formLabelDisabledColor
-                                                       : Style.sidebarTextOnInactiveColor
+                                MouseArea {
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    enabled: stepItem.isClickable
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: {
+                                        if (!root.isWriting &&
+                                            (root.isStepPermissible(stepItem._targetStep) || root.currentStep > stepItem._targetStep)) {
+                                            root.jumpToStep(stepItem._targetStep)
                                         }
                                     }
                                 }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: Style.spacingSmall
+                                    spacing: Style.spacingTiny
+
+                                    MarqueeText {
+                                        Layout.fillWidth: true
+                                        Layout.alignment: Qt.AlignVCenter
+                                        text: stepItem.modelData
+                                        font.pointSize: Style.fontSizeSidebarItem
+                                        font.family: Style.fontFamily
+                                        color: stepItem.index > root.getSidebarIndex(root.currentStep)
+                                               ? Style.sidebarTextDisabledColor
+                                               : stepItem.isActive
+                                                 ? Style.sidebarTextOnActiveColor
+                                                 : Style.sidebarTextOnInactiveColor
+                                    }
+                                }
                             }
                         }
-                    }
-                }
-                
-                // Spacer
-                Item {
-                    Layout.fillHeight: true
-                }
-                
-                // [moved] Advanced options lives outside the scroll area
-                }
-                ScrollBar.vertical: ScrollBar { 
-                    width: Style.scrollBarWidth
-                    policy: ScrollBar.AsNeeded 
-                }
-            }
-            // Fixed bottom container for Advanced Options
+                    } // Repeater
+                } // ColumnLayout
+            } // Flickable
+
+            // App Options button pinned to bottom of sidebar
             Item {
                 id: sidebarBottom
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                anchors.leftMargin: Style.cardPadding
-                anchors.rightMargin: Style.cardPadding
-                anchors.bottomMargin: Style.spacingSmall
-                height: Style.buttonHeightStandard
-                z: 2
+                height: Style.buttonHeightStandard + Style.cardPadding * 2
 
                 ImButton {
                     id: optionsButton
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
+                    anchors.margins: Style.cardPadding
                     height: Style.buttonHeightStandard
                     text: qsTr("App Options")
-                    accessibleDescription: qsTr("Open application settings to configure sound alerts, auto-eject, telemetry, and content repository")
+                    accessibleDescription: qsTr("Open application settings")
                     activeFocusOnTab: true
-                    onClicked: root.appOptionsRequested()
+                    onClicked: {
+                        if (root.optionsPopup) {
+                            if (!root.optionsPopup.wizardContainer) {
+                                root.optionsPopup.wizardContainer = root
+                            }
+                            root.optionsPopup.initialize()
+                            root.optionsPopup.open()
+                        }
+                    }
                 }
             }
-        }
-        // Interactive drag handle for resizing sidebar
+        } // sidebar Rectangle
+
+        // ── Drag handle between sidebar and content ───────────────────────
         Item {
             id: dragHandle
             Layout.preferredWidth: Style.sidebarDragHandleWidth
@@ -701,7 +369,6 @@ Item {
 
             readonly property bool isActive: dragHandleMouseArea.containsMouse || dragHandleMouseArea.pressed
 
-            // Vertical separator line
             Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.verticalCenter: parent.verticalCenter
@@ -711,7 +378,6 @@ Item {
                 Behavior on color { ColorAnimation { duration: PlatformHelper.prefersReducedMotion ? 0 : 150 } }
             }
 
-            // Hover/drag highlight background
             Rectangle {
                 anchors.fill: parent
                 color: dragHandle.isActive ? Style.sidebarDragHandleHoverBackground : "transparent"
@@ -731,16 +397,13 @@ Item {
                     startX = mouse.x + dragHandle.x
                     startWidth = root.sidebarWidthValue
                 }
-
                 onPositionChanged: function(mouse) {
                     if (pressed) {
                         var delta = (mouse.x + dragHandle.x) - startX
                         root.sidebarWidthValue = root.clampSidebarWidth(startWidth + delta)
                     }
                 }
-
                 onReleased: root.saveSidebarWidth(root.sidebarWidthValue)
-
                 onDoubleClicked: {
                     root.sidebarWidthValue = Style.sidebarWidth
                     root.saveSidebarWidth(Style.sidebarWidth)
@@ -751,225 +414,58 @@ Item {
             Accessible.name: qsTr("Sidebar resize handle")
         }
 
-        // Main content area
+        // ── Main content / wizard stack ───────────────────────────────────
         StackView {
             id: wizardStack
             Layout.fillWidth: true
             Layout.fillHeight: true
-            // Orca announced it as "layered pane 0 items" before every step.
-            Accessible.ignored: true
 
-            // Skip device selection if offline (no network = no device list available)
-            // Start with language selection if requested, otherwise device selection if online, or OS selection if offline
-            initialItem: root.showLanguageSelection ? languageSelectionStep : 
-                        (root.hasNetworkConnectivity ? deviceSelectionStep : osSelectionStep)
-            
-            // Smooth transitions between steps
+            initialItem: eveVersionStep
+
             pushEnter: Transition {
-                PropertyAnimation {
-                    property: "opacity"
-                    from: 0
-                    to: 1
-                    duration: PlatformHelper.prefersReducedMotion ? 0 : 250
-                }
+                PropertyAnimation { property: "opacity"; from: 0; to: 1; duration: 200 }
             }
-
             pushExit: Transition {
-                PropertyAnimation {
-                    property: "opacity"
-                    from: 1
-                    to: 0
-                    duration: PlatformHelper.prefersReducedMotion ? 0 : 250
-                }
+                PropertyAnimation { property: "opacity"; from: 1; to: 0; duration: 200 }
             }
-
             popEnter: Transition {
-                PropertyAnimation {
-                    property: "opacity"
-                    from: 0
-                    to: 1
-                    duration: PlatformHelper.prefersReducedMotion ? 0 : 250
-                }
+                PropertyAnimation { property: "opacity"; from: 0; to: 1; duration: 200 }
+            }
+            popExit: Transition {
+                PropertyAnimation { property: "opacity"; from: 1; to: 0; duration: 200 }
             }
 
-            popExit: Transition {
-                PropertyAnimation {
-                    property: "opacity"
-                    from: 1
-                    to: 0
-                    duration: PlatformHelper.prefersReducedMotion ? 0 : 250
-                }
-            }
-            
-            // Set focus when a new step is activated
             onCurrentItemChanged: {
                 if (currentItem) {
                     Qt.callLater(function() {
                         if (currentItem && currentItem.initialFocusItem) {
                             currentItem.initialFocusItem.forceActiveFocus()
-                        } else if (currentItem) {
-                            // Fallback: try to find first focusable field
-                            var enabledItems = (currentItem._focusableItems || []).filter(function(it) { return it.enabled })
-                            if (enabledItems.length > 0) {
-                                enabledItems[0].forceActiveFocus()
-                            }
+                        } else if (currentItem && currentItem._focusableItems && currentItem._focusableItems.length > 0) {
+                            currentItem._focusableItems[0].forceActiveFocus()
                         }
                     })
                 }
             }
         }
-    }
-    
-    // Navigation functions
-    function nextStep() {
-        if (root.currentStep < root.totalSteps - 1) {
-            var nextIndex = root.currentStep + 1
-            var replayPreviousWrite = writeAnotherMode && root.currentStep === stepStorageSelection
-            
-            if (replayPreviousWrite) {
-                nextIndex = stepWriting
-                writeAnotherMode = false
-            } else {
-                while (nextIndex < stepWriting && !isStepOffered(nextIndex))
-                    nextIndex++
-            }
-            // Before entering the writing step, apply customization (when supported)
-            if (nextIndex === stepWriting) {
-                if (customizationSupported && ImageWriterSingleton && !replayPreviousWrite) {
-                    // Pass session flags so the generator can skip unconfigured sections
-                    customizationSettings.wifiConfigured = wifiConfigured
-                    // Pass the complete customizationSettings object directly to the generator
-                    // This includes both persistent settings (hostname, wifi, etc.) and
-                    // ephemeral settings (piConnectEnabled) from the current wizard session
-                    ImageWriterSingleton.applyCustomisationFromSettings(customizationSettings)
-                } else if (replayPreviousWrite) {
-                    // Reuse the exact customisation payload staged for the previous write.
-                    // Regenerating from saved settings can re-apply customisations the user skipped.
-                }
-                
-                // Capture snapshot of customization flags at write summary stage
-                // This preserves the state for the completion screen, before any write operations
-                // or token clearing happens. This is the most reliable place to capture it.
-                completionSnapshot = {
-                    customizationSupported: customizationSupported,
-                    hostnameConfigured: hostnameConfigured,
-                    localeConfigured: localeConfigured,
-                    userConfigured: userConfigured,
-                    wifiConfigured: wifiConfigured,
-                    sshEnabled: sshEnabled,
-                    piConnectEnabled: piConnectEnabled,
-                    ifI2cEnabled: ifI2cEnabled,
-                    ifSpiEnabled: ifSpiEnabled,
-                    if1WireEnabled: if1WireEnabled,
-                    ifSerial: ifSerial,
-                    featUsbGadgetEnabled: featUsbGadgetEnabled
-                }
-            }
-            root.currentStep = nextIndex
-            var nextComponent = getStepComponent(root.currentStep)
-            if (nextComponent) {
-                // Destroy previous step to avoid lingering handlers, then show the next step
-                wizardStack.clear()
-                wizardStack.push(nextComponent)
-            }
-        }
-    }
-    
-    function previousStep() {
-        if (root.currentStep > 0) {
-            var prevIndex = root.currentStep - 1
-            while (prevIndex >= 0 && !isStepOffered(prevIndex))
-                prevIndex--
-            if (prevIndex < 0)
-                return
-            root.currentStep = prevIndex
-            var prevComponent = getStepComponent(root.currentStep)
-            if (prevComponent) {
-                // Clear and push the previous step explicitly since we keep a single-item stack
-                wizardStack.clear()
-                wizardStack.push(prevComponent)
-            }
-        }
-    }
-    
-    function jumpToStep(stepIndex) {
-        if (stepIndex >= 0 && stepIndex < root.totalSteps) {
-            // Prevent jumping to device selection when offline
-            if (stepIndex === stepDeviceSelection && !hasNetworkConnectivity) {
-                console.log("Cannot jump to device selection when offline")
-                return
-            }
-            root.currentStep = stepIndex
-            var stepComponent = getStepComponent(stepIndex)
-            if (stepComponent) {
-                // Clear the stack and push the target step
-                wizardStack.clear()
-                wizardStack.push(stepComponent)
-            }
-        }
-    }
-    
-    function getStepComponent(stepIndex) {
-        switch(stepIndex) {
-            case stepLanguageSelection: return languageSelectionStep
-            case stepDeviceSelection: return deviceSelectionStep
-            case stepOSSelection: return osSelectionStep
-            case stepEulaAcceptance: return eulaAcceptanceStep
-            case stepStorageSelection: return storageSelectionStep
-            case stepHostnameCustomization: return hostnameCustomizationStep
-            case stepLocaleCustomization: return localeCustomizationStep
-            case stepUserCustomization: return userCustomizationStep
-            case stepWifiCustomization: return wifiCustomizationStep
-            case stepRemoteAccess: return remoteAccessStep
-            case stepSecureBootCustomization: return secureBootCustomizationStep
-            case stepPiConnectCustomization: return piConnectCustomizationStep
-            case stepIfAndFeatures: return ifAndFeaturesStep
-            case stepWriting: return writingStep
-            case stepDone: return doneStep
-            default: return null
-        }
-    }
-    
-    // Step components
+    } // RowLayout
+
+    // ── Step components ───────────────────────────────────────────────────
+
     Component {
-        id: languageSelectionStep
-        LanguageSelectionStep {
-            wizardContainer: root
-            appOptionsButton: optionsButton
-            onNextClicked: {
-                // After choosing language, jump to first real wizard step
-                // Skip device selection if offline
-                if (root.hasNetworkConnectivity) {
-                    root.jumpToStep(root.stepDeviceSelection)
-                } else {
-                    root.jumpToStep(root.stepOSSelection)
-                }
-            }
-        }
-    }
-    Component {
-        id: deviceSelectionStep
-        DeviceSelectionStep {
+        id: eveVersionStep
+        EveVersionStep {
+            id: eveVersionStepItem
+            imageWriter: root.imageWriter
             wizardContainer: root
             showBackButton: false
             appOptionsButton: optionsButton
-            onNextClicked: root.nextStep()
+            onNextClicked: {
+                eveVersionStepItem.syncState()   // commit version/arch/hv/platform + downloadUrl/size
+                root.nextStep()
+            }
         }
     }
-    
-    Component {
-        id: osSelectionStep
-        OSSelectionStep {
-            wizardContainer: root
-            // Hide back button when offline (device selection was skipped)
-            showBackButton: root.hasNetworkConnectivity
-            appOptionsButton: optionsButton
-            onNextClicked: root.nextStep()
-            onBackClicked: root.previousStep()
-            onUpdatePopupRequested: function(url, version) { root.updatePopupRequested(url, version) }
-        }
-    }
-    
+
     Component {
         id: eulaAcceptanceStep
         EulaAcceptanceStep {
@@ -999,141 +495,31 @@ Item {
             onBackClicked: root.previousStep()
         }
     }
-    
+
     Component {
-        id: hostnameCustomizationStep
-        HostnameCustomizationStep {
+        id: eveCustomizationStep
+        EveCustomizationStep {
+            imageWriter: root.imageWriter
             wizardContainer: root
             appOptionsButton: optionsButton
             onNextClicked: root.nextStep()
             onBackClicked: root.previousStep()
-            onSkipClicked: {
-                // Skip functionality is handled in the step itself
-            }
-        }
-    }
-    
-    Component {
-        id: localeCustomizationStep
-        LocaleCustomizationStep {
-            wizardContainer: root
-            appOptionsButton: optionsButton
-            onNextClicked: root.nextStep()
-            onBackClicked: root.previousStep()
-            onSkipClicked: {
-                // Skip functionality is handled in the step itself
-            }
-        }
-    }
-    
-    Component {
-        id: userCustomizationStep
-        UserCustomizationStep {
-            wizardContainer: root
-            appOptionsButton: optionsButton
-            onNextClicked: root.nextStep()
-            onBackClicked: root.previousStep()
-            onSkipClicked: {
-                // Skip functionality is handled in the step itself
-            }
-        }
-    }
-    
-    Component {
-        id: wifiCustomizationStep
-        WifiCustomizationStep {
-            wizardContainer: root
-            appOptionsButton: optionsButton
-            onNextClicked: root.nextStep()
-            onBackClicked: root.previousStep()
-            onSkipClicked: {
-                // Skip functionality is handled in the step itself
-            }
-        }
-    }
-    
-    Component {
-        id: remoteAccessStep
-        RemoteAccessStep {
-            wizardContainer: root
-            appOptionsButton: optionsButton
-            onNextClicked: root.nextStep()
-            onBackClicked: root.previousStep()
-            onSkipClicked: {
-                // Skip functionality is handled in the step itself
-            }
-        }
-    }
-    
-    Component {
-        id: secureBootCustomizationStep
-        SecureBootCustomizationStep {
-            wizardContainer: root
-            appOptionsButton: optionsButton
-            onNextClicked: root.nextStep()
-            onBackClicked: root.previousStep()
-            onSkipClicked: {
-                // Skip functionality is handled in the step itself
-            }
         }
     }
 
-    Component {
-        id: piConnectCustomizationStep
-        PiConnectCustomizationStep {
-            wizardContainer: root
-            appOptionsButton: optionsButton
-            onNextClicked: {
-                // Only advance if the step indicates it's ready
-                if (isValid) {
-                    root.nextStep()
-                }
-                // Otherwise, let the step handle the action internally (showing dialog, etc.)
-            }
-            onBackClicked: root.previousStep()
-            onSkipClicked: {
-                // Skip functionality is handled in the step itself
-            }
-        }
-    }
-
-    Component {
-        id: ifAndFeaturesStep
-        IfAndFeaturesCustomizationStep {
-            wizardContainer: root
-            appOptionsButton: optionsButton
-            onNextClicked: {
-                // Only advance if the step indicates it's ready
-                if (isConfirmed) {
-                    root.nextStep()
-                }
-                // Otherwise, let the step handle the action internally
-            }
-            onBackClicked: root.previousStep()
-            onSkipClicked: {
-                // Skip functionality is handled in the step itself
-            }
-        }
-    }
-    
     Component {
         id: writingStep
         WritingStep {
             wizardContainer: root
             showBackButton: true
             appOptionsButton: optionsButton
-            // Let WritingStep handle its own button text based on state
             onNextClicked: {
-                // Only advance if the step indicates it's ready
-                if (isComplete) {
-                    root.nextStep()
-                }
-                // Otherwise, let the step handle the action internally
+                if (isComplete) root.nextStep()
             }
             onBackClicked: root.previousStep()
         }
     }
-    
+
     Component {
         id: doneStep
         DoneStep {
@@ -1144,450 +530,4 @@ Item {
             onNextClicked: root.wizardCompleted()
         }
     }
-
-    // Token conflict dialog — based on your BaseDialog pattern
-    BaseDialog {
-        id: tokenConflictDialog
-        objectName: "tokenConflictDialog"
-        parent: root
-        anchors.centerIn: parent
-
-        // carry the new token we just received
-        property string newToken: ""
-        property bool allowAccept: false
-
-        // small safety delay before enabling "Replace"
-        Timer {
-            id: acceptEnableDelay
-            interval: 1500
-            running: false
-            repeat: false
-            onTriggered: {
-                tokenConflictDialog.allowAccept = true
-                // Rebuild focus order now that replace button is enabled
-                tokenConflictDialog.rebuildFocusOrder()
-            }
-        }
-
-        function openWithToken(tok) {
-            newToken = tok
-            allowAccept = false
-            acceptEnableDelay.start()
-            tokenConflictDialog.open()
-        }
-
-        // ESC closes
-        function escapePressed() { tokenConflictDialog.close() }
-
-        Component.onCompleted: {
-            // match your focus group style
-            registerFocusGroup("token_conflict_content", function() {
-                // Only include text elements when screen reader is active (otherwise they're not focusable)
-                if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
-                    return [titleText, bodyText]
-                }
-                return []
-            }, 0)
-            registerFocusGroup("token_conflict_buttons", function() {
-                return [keepBtn, replaceBtn]
-            }, 1)
-        }
-
-        onClosed: {
-            acceptEnableDelay.stop()
-            allowAccept = false
-            newToken = ""
-        }
-
-        // ----- CONTENT -----
-        FocusableHeading {
-            id: titleText
-            text: qsTr("Replace existing Raspberry Pi Connect token?")
-            font.pointSize: Style.fontSizeHeading
-            font.family: Style.fontFamilyBold
-            font.bold: true
-            color: Style.formLabelColor
-            wrapMode: Text.WordWrap
-            Layout.fillWidth: true
-            Accessible.ignored: false
-        }
-
-        // Body / security note
-        FocusableText {
-            id: bodyText
-            text: qsTr("A new Raspberry Pi Connect token was received that differs from your current one.\n\n") +
-                  qsTr("Do you want to overwrite the existing token?\n\n") +
-                  qsTr("Warning: Only overwrite the token if you initiated this action.")
-            font.pointSize: Style.fontSizeFormLabel
-            font.family: Style.fontFamily
-            color: Style.formLabelColor
-            wrapMode: Text.WordWrap
-            Layout.fillWidth: true
-            Accessible.ignored: false
-        }
-
-        // Buttons row
-        RowLayout {
-            id: btnRow
-            Layout.fillWidth: true
-            Layout.topMargin: Style.spacingSmall
-            spacing: Style.spacingMedium
-
-            Item { Layout.fillWidth: true }
-
-            ImButton {
-                id: replaceBtn
-                text: tokenConflictDialog.allowAccept ? qsTr("Replace token") : qsTr("Please wait…")
-                accessibleDescription: qsTr("Replace the current token with the newly received one")
-                enabled: tokenConflictDialog.allowAccept
-                activeFocusOnTab: true
-                onClicked: {
-                    tokenConflictDialog.close()
-                    // Overwrite in C++ and re-emit to existing listeners
-                    ImageWriterSingleton.overwriteConnectToken(tokenConflictDialog.newToken)
-                }
-            }
-
-            ImButtonRed {
-                id: keepBtn
-                text: qsTr("Keep existing")
-                accessibleDescription: qsTr("Keep your current Raspberry Pi Connect token")
-                activeFocusOnTab: true
-                onClicked: tokenConflictDialog.close()
-            }
-        }
-    }
-
-    Connections {
-        target: ImageWriterSingleton
-        function onConnectTokenConflictDetected(newToken) {
-            tokenConflictDialog.openWithToken(newToken)
-        }
-        
-        // Handled at container level so it is processed even when
-        // PiConnectCustomizationStep is not loaded.
-        function onConnectTokenCleared(configurationInvalidated) {
-            // What the generator reads goes either way: Connect setup emitted
-            // with no token behind it would reach the next card and fail to
-            // enrol there with nothing to explain it.
-            delete root.customizationSettings.piConnectEnabled
-            // What the user configured is a separate question. A token
-            // consumed by a successful write leaves the step configured, and
-            // the sidebar and the completion summary both report it -- so
-            // clearing it here un-bolded the step as the write finished,
-            // beside a summary still listing Connect as enabled.
-            if (configurationInvalidated)
-                root.piConnectEnabled = false
-        }
-        
-        // Handle repository URL received from deep link (rpi-imager://open?repo=...)
-        function onRepositoryUrlReceived(url) {
-            repositoryUrlDialog.openWithUrl(url)
-        }
-    }
-
-    // Repository URL confirmation dialog — shown when a deep link contains a custom repo URL
-    BaseDialog {
-        id: repositoryUrlDialog
-        objectName: "repositoryUrlDialog"
-        parent: root
-        anchors.centerIn: parent
-
-        // carry the repository URL we just received
-        property string repoUrl: ""
-        property bool allowAccept: false
-        property bool isLocalFile: repoUrl.startsWith("file://")
-
-        // small safety delay before enabling "Switch" (only for remote URLs)
-        Timer {
-            id: repoAcceptEnableDelay
-            interval: 1500
-            running: false
-            repeat: false
-            onTriggered: {
-                repositoryUrlDialog.allowAccept = true
-                // Rebuild focus order now that switch button is enabled
-                repositoryUrlDialog.rebuildFocusOrder()
-            }
-        }
-
-        function openWithUrl(url) {
-            // If dialog is already open with a different URL, ignore the new one
-            // User must dismiss current dialog first (prevents race condition attacks)
-            if (repositoryUrlDialog.opened && repoUrl !== url) {
-                console.warn("Repository dialog already open, ignoring new URL:", url)
-                return
-            }
-            
-            repoUrl = url
-            // Local files are trusted, allow immediate acceptance
-            if (url.startsWith("file://")) {
-                allowAccept = true
-            } else {
-                allowAccept = false
-                repoAcceptEnableDelay.start()
-            }
-            repositoryUrlDialog.open()
-        }
-
-        // ESC closes
-        function escapePressed() { repositoryUrlDialog.close() }
-
-        Component.onCompleted: {
-            // match your focus group style
-            registerFocusGroup("repo_url_content", function() {
-                // Only include text elements when screen reader is active (otherwise they're not focusable)
-                if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
-                    return [repoTitleText, repoBodyText, repoUrlText]
-                }
-                return []
-            }, 0)
-            registerFocusGroup("repo_url_buttons", function() {
-                return [repoCancelBtn, repoSwitchBtn]
-            }, 1)
-        }
-
-        onClosed: {
-            repoAcceptEnableDelay.stop()
-            allowAccept = false
-            repoUrl = ""
-        }
-
-        // ----- CONTENT -----
-        FocusableHeading {
-            id: repoTitleText
-            text: repositoryUrlDialog.isLocalFile 
-                ? qsTr("Open local repository file?")
-                : qsTr("Switch to a custom repository?")
-            font.pointSize: Style.fontSizeHeading
-            font.family: Style.fontFamilyBold
-            font.bold: true
-            color: Style.formLabelColor
-            wrapMode: Text.WordWrap
-            Layout.fillWidth: true
-            Accessible.ignored: false
-        }
-
-        // Body / security note
-        FocusableText {
-            id: repoBodyText
-            text: repositoryUrlDialog.isLocalFile
-                ? qsTr("You are opening a local Raspberry Pi Imager manifest file. This will replace the current OS list with the contents of this file.")
-                : qsTr("A website is requesting to switch Raspberry Pi Imager to use a custom OS repository.\n\n") +
-                  qsTr("Only accept if you trust this source and intentionally clicked a link to open this repository.")
-            font.pointSize: Style.fontSizeFormLabel
-            font.family: Style.fontFamily
-            color: Style.formLabelColor
-            wrapMode: Text.WordWrap
-            Layout.fillWidth: true
-            Accessible.ignored: false
-        }
-        
-        // Show the URL being requested
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.topMargin: Style.spacingSmall
-            Layout.preferredHeight: repoUrlText.implicitHeight + Style.spacingSmall * 2
-            color: Style.titleBackgroundColor
-            border.color: Style.popupBorderColor
-            border.width: 1
-            radius: Style.listItemBorderRadius
-            
-            FocusableText {
-                id: repoUrlText
-                anchors.fill: parent
-                anchors.margins: Style.spacingSmall
-                text: repositoryUrlDialog.repoUrl
-                font.pointSize: Style.fontSizeCaption
-                font.family: "monospace"
-                color: Style.formLabelColor
-                wrapMode: Text.WrapAnywhere
-                elide: Text.ElideMiddle
-                maximumLineCount: 3
-                Accessible.name: qsTr("Repository URL: %1").arg(repositoryUrlDialog.repoUrl)
-                Accessible.ignored: false
-            }
-        }
-
-        // Buttons row
-        RowLayout {
-            id: repoBtnRow
-            Layout.fillWidth: true
-            Layout.topMargin: Style.spacingSmall
-            spacing: Style.spacingMedium
-
-            Item { Layout.fillWidth: true }
-
-            ImButton {
-                id: repoSwitchBtn
-                text: {
-                    if (!repositoryUrlDialog.allowAccept) return qsTr("Please wait…")
-                    return repositoryUrlDialog.isLocalFile ? qsTr("Open") : qsTr("Switch repository")
-                }
-                accessibleDescription: repositoryUrlDialog.isLocalFile
-                    ? qsTr("Open the local manifest file and use it as the OS repository")
-                    : qsTr("Switch to the custom repository from the link")
-                enabled: repositoryUrlDialog.allowAccept
-                activeFocusOnTab: true
-                onClicked: {
-                    repositoryUrlDialog.close()
-                    // Switch to the new repository and reset wizard
-                    // QML auto-converts string to QUrl for C++ method
-                    ImageWriterSingleton.refreshOsListFrom(repositoryUrlDialog.repoUrl)
-                    root.resetWizard()
-                }
-            }
-
-            ImButtonRed {
-                id: repoCancelBtn
-                text: qsTr("Cancel")
-                accessibleDescription: qsTr("Keep your current repository settings")
-                activeFocusOnTab: true
-                onClicked: repositoryUrlDialog.close()
-            }
-        }
-    }
-
-    function onFinalizing() {
-        // Forward to the WritingStep if currently active
-        if (currentStep === stepWriting && wizardStack.currentItem) {
-            wizardStack.currentItem.onFinalizing()
-        }
-    }
-    
-    function onWriteCancelled() {
-        // Navigate back to writing step (which will show the summary since isWriting is false)
-        if (currentStep !== stepWriting) {
-            jumpToStep(stepWriting)
-        }
-    }
-    
-    function onDownloadProgress(now, total) {
-        // Forward to the WritingStep if currently active
-        if (currentStep === stepWriting && wizardStack.currentItem) {
-            wizardStack.currentItem.onDownloadProgress(now, total)
-        }
-    }
-    
-    function onWriteProgress(now, total) {
-        // Forward to the WritingStep if currently active
-        if (currentStep === stepWriting && wizardStack.currentItem) {
-            wizardStack.currentItem.onWriteProgress(now, total)
-        }
-    }
-    
-    function onVerifyProgress(now, total) {
-        // Forward to the WritingStep if currently active
-        if (currentStep === stepWriting && wizardStack.currentItem) {
-            wizardStack.currentItem.onVerifyProgress(now, total)
-        }
-    }
-    
-    function onPreparationStatusUpdate(msg) {
-        // Forward to the WritingStep if currently active
-        if (currentStep === stepWriting && wizardStack.currentItem) {
-            wizardStack.currentItem.onPreparationStatusUpdate(msg)
-        }
-    }
-    
-    function resetWizard() {
-        lastChoice = { device: "", os: "" }
-        resetScopes(["device", "os", "storage", "customisation"])
-        writeAnotherMode = false
-        // Start at OS selection if offline, device selection if online
-        currentStep = hasNetworkConnectivity ? 0 : 1
-        furthestStep = currentStep
-
-        // Reset hardware model selection to prevent stale state
-        if (ImageWriterSingleton) {
-            var hwModel = ImageWriterSingleton.getHWList()
-            if (hwModel) {
-                hwModel.currentIndex = -1
-            }
-        }
-        
-        // Navigate back to the first step (device selection if online, OS selection if offline)
-        wizardStack.clear()
-        wizardStack.push(hasNetworkConnectivity ? deviceSelectionStep : osSelectionStep)
-    }
-    
-    function resetToWriteStep() {
-        // Reset only the storage selection to allow choosing a new storage device
-        // while preserving device, OS, and customization settings
-        clearStorage()
-        
-        // Reset ephemeral Pi Connect state (session-only, not preserved)
-        // The token is already cleared when write completes, but ensure the enabled flag is reset
-        piConnectEnabled = false
-        delete customizationSettings.piConnectEnabled
-        
-        // Keep all steps permissible - they've already been completed
-        // This allows backward navigation if needed
-        
-        // Enable write another mode to skip directly to writing step after storage selection
-        writeAnotherMode = true
-        
-        // Navigate to storage selection step so user can select a new SD card
-        currentStep = stepStorageSelection
-        wizardStack.clear()
-        wizardStack.push(storageSelectionStep)
-    }
-
-    // "Skip customisation", from whichever customisation step it is pressed on.
-    //
-    // The button is labelled "Skip customisation" rather than "skip this step",
-    // so the answer has to be the same everywhere: nothing the user configured
-    // is configured any more, and the wizard goes straight to the write.
-    function skipAllCustomisation() {
-        // Not offered when the OS needs an account; should it be reached
-        // anyway, the user step is where the answer is.
-        if (userRequired) {
-            jumpToStep(stepUserCustomization)
-            return
-        }
-        resetScopes(["customisation"])
-
-        jumpToStep(stepWriting)
-    }
-
-    onSelectedDeviceNameChanged: noteChoice("device", selectedDeviceName, stepDeviceSelection,
-                                            ["os", "storage", "customisation"])
-    onSelectedOsIdChanged: noteChoice("os", selectedOsId, stepOSSelection,
-                                      ["storage", "customisation"])
-    onCustomizationSupportedChanged: {
-        if (!customizationSupported)
-            resetScopes(["customisation"])
-    }
-
-    // Keep customization items visible when navigating within customization
-    onCurrentStepChanged: {
-        furthestStep = Math.max(furthestStep, currentStep)
-        
-        if (!sidebarScroll) return
-        if (currentStep >= firstCustomizationStep && currentStep <= getLastCustomizationStep()) {
-            var idx = currentStep - firstCustomizationStep
-            var mainRowH = Style.sidebarItemHeight + Style.spacingXSmall
-            var subRectH = Style.sidebarSubItemHeight
-            var subRowH = subRectH + Style.spacingXXSmall
-            var baseY = sidebarHeader.y + sidebarHeader.implicitHeight + Style.spacingSmall + mainRowH * (3 + 1) + Style.spacingXXSmall
-            var target = baseY + idx * subRowH - (sidebarScroll.height/2 - subRectH/2)
-            if (target < 0) target = 0
-            var maxY = sidebarScroll.contentHeight - sidebarScroll.height
-            if (target > maxY) target = Math.max(0, maxY)
-            sidebarScroll.contentY = target
-        } else {
-            // Center main group item using its actual position (accounts for
-            // variable-height items like the expanded Customisation sub-list)
-            var sidebarIdx = getSidebarIndex(currentStep)
-            var item = stepRepeater.itemAt(sidebarIdx)
-            if (item) {
-                var itemY = item.mapToItem(sidebarScroll.contentItem, 0, 0).y
-                var target2 = itemY - (sidebarScroll.height/2 - Style.sidebarItemHeight/2)
-                if (target2 < 0) target2 = 0
-                var maxY2 = sidebarScroll.contentHeight - sidebarScroll.height
-                if (target2 > maxY2) target2 = Math.max(0, maxY2)
-                sidebarScroll.contentY = target2
-            }
-        }
-    }
-} 
+}

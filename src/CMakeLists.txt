@@ -31,32 +31,7 @@ endif()
 
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Which macOS architectures to build for")
 
-# Nothing in a compile command names the macOS SDK: CMAKE_OSX_SYSROOT is left
-# empty, so no -isysroot is emitted and clang resolves the SDK itself. An OS
-# upgrade therefore changes no command line, nothing rebuilds, and the tree goes
-# on linking objects built against the old SDK beside ones built against the new
-# -- a "conflicting values" warning per object, and a mixed build nobody chose.
-# The build system cannot notice this, so notice it here.
-if(APPLE)
-    execute_process(COMMAND xcrun --show-sdk-version
-                    OUTPUT_VARIABLE RPI_IMAGER_SDK_VERSION
-                    OUTPUT_STRIP_TRAILING_WHITESPACE
-                    ERROR_QUIET)
-    if(RPI_IMAGER_SDK_VERSION)
-        if(DEFINED RPI_IMAGER_CONFIGURED_SDK AND
-           NOT RPI_IMAGER_SDK_VERSION STREQUAL RPI_IMAGER_CONFIGURED_SDK)
-            message(FATAL_ERROR
-                "macOS SDK changed since this build tree was configured "
-                "(${RPI_IMAGER_CONFIGURED_SDK} -> ${RPI_IMAGER_SDK_VERSION}). "
-                "Delete the build directory and configure again -- the build "
-                "system cannot see the SDK, so it will not rebuild for it.")
-        endif()
-        set(RPI_IMAGER_CONFIGURED_SDK "${RPI_IMAGER_SDK_VERSION}" CACHE INTERNAL
-            "macOS SDK version this build tree was configured against")
-    endif()
-endif()
-
-project(rpi-imager LANGUAGES CXX C)
+project(eve-imager LANGUAGES CXX C)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # 32-bit off_t wraps at 2 GiB and fails every larger device write (#1801).
@@ -469,29 +444,9 @@ set(SOURCES_BASE ${PLATFORM_SOURCES} "main.cpp"
     "drivelistitem.cpp" "drivelistmodel.cpp" "drivelistmodelpollthread.cpp" "downloadthread.cpp" "downloadextractthread.cpp"
     "devicewrapper.cpp" "devicewrapperblockcacheentry.cpp" "devicewrapperpartition.cpp" "devicewrapperfatpartition.cpp"
     "driveformatthread.cpp" "localfileextractthread.cpp" "downloadstatstelemetry.cpp" "dependencies/sha256crypt/sha256crypt.c" "cli.cpp"
-    "disk_formatter.cpp" "bootimgcreator.cpp" "file_operations.cpp" "cachemanager.cpp" "systemmemorymanager.cpp" "imageadvancedoptions.cpp"
-    "customization_generator.cpp" "platformhelper.cpp" "suspend_inhibitor.cpp" "secureboot.cpp" "secureboot_crypto_common.cpp" "asynccachewriter.cpp" "ringbuffer.cpp"
-    "performancestats.cpp" "curlnetworkconfig.cpp" "curlfetcher.cpp" "writeprogresswatchdog.cpp"
-    "oslistparser.cpp" "imagesizeparser.cpp" "model_row_diff.cpp" "network_poll_action.cpp" "github_keys.cpp" "connect_device_signin.cpp" "dependencies/qrcodegen/qrcodegen.cpp" "eeprom_repo_override.cpp"
-    "local_shim_backend.cpp" "privileged_io_glue.cpp"
-    "privileged_helper_diagnostic.cpp"
-    "file_operations_benchmark.cpp")
-
-rpi_imager_sbom_add_component(qrcodegen
-    NAME "QR Code generator library (C++)"
-    SUPPLIER "Project Nayuki"
-    VCS_URL "https://github.com/nayuki/QR-Code-generator.git"
-    COMMIT "3c6d0b3cefb4"
-    LICENSE "MIT"
-    PURL "pkg:github/nayuki/QR-Code-generator@3c6d0b3cefb4"
-    ORIGIN "source copy in src/dependencies/qrcodegen")
-rpi_imager_sbom_add_component(sha256crypt
-    NAME "SHA-crypt (SHA-256)"
-    SUPPLIER "Person: Ulrich Drepper"
-    DOWNLOAD_LOCATION "https://www.akkadia.org/drepper/SHA-crypt.txt"
-    LICENSE "LicenseRef-Public-Domain"
-    LICENSE_TEXT "Released into the public domain by its author."
-    ORIGIN "source copy in src/dependencies/sha256crypt")
+    "disk_formatter.cpp" "file_operations.cpp" "cachemanager.cpp" "systemmemorymanager.cpp" "imageadvancedoptions.cpp"
+    "customization_generator.cpp" "eveconfigurator.cpp" "evereleasefetcher.cpp" "platformhelper.cpp" "suspend_inhibitor.cpp" "secureboot.cpp" "asynccachewriter.cpp" "ringbuffer.cpp"
+    "performancestats.cpp" "curlnetworkconfig.cpp" "curlfetcher.cpp" "writeprogresswatchdog.cpp")
 
 # Add GUI-specific sources only for non-CLI builds
 if(BUILD_CLI_ONLY)
@@ -618,7 +573,7 @@ set(SOURCES ${SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/translations.qrc" ${QM_FILES
 # Generate timezone list from IANA data
 # To disable automatic timezone generation, set -DGENERATE_TIMEZONES_FROM_IANA=OFF
 # To update timezone data version, change TZDATA_VERSION below
-option(GENERATE_TIMEZONES_FROM_IANA "Generate timezone list from latest IANA data" ON)
+option(GENERATE_TIMEZONES_FROM_IANA "Generate timezone list from latest IANA data" OFF)
 
 if(GENERATE_TIMEZONES_FROM_IANA)
     set(TZDATA_VERSION "2025c") # Update this to get newer timezone data
@@ -646,7 +601,7 @@ if(GENERATE_TIMEZONES_FROM_IANA)
         DESCRIPTION "Time zone names, or the source-tree list when the download fails")
 endif()
 
-option(GENERATE_COUNTRIES_FROM_REGDB "Generate countries list from latest wireless-regdb" ON)
+option(GENERATE_COUNTRIES_FROM_REGDB "Generate countries list from latest wireless-regdb" OFF)
 
 if(GENERATE_COUNTRIES_FROM_REGDB)
     set(REGDB_URL "https://git.kernel.org/pub/scm/linux/kernel/git/wens/wireless-regdb.git/plain/db.txt")
@@ -670,6 +625,23 @@ if(GENERATE_COUNTRIES_FROM_REGDB)
         DESCRIPTION "Country list from db.txt at build time, or the source-tree list when the download fails")
 endif()
 
+option(GENERATE_CAPITAL_CITIES "Generate capital cities list from REST Countries API" OFF)
+
+if(GENERATE_CAPITAL_CITIES)
+    set(REST_COUNTRIES_URL "https://restcountries.com/v3.1/all?fields=name,capital,cca2,timezones")
+
+    # The generator script handles fallback internally - it downloads from API
+    # and falls back to the source file if the download fails (offline builds)
+    add_generated_resource_with_fallback(GENERATED_CAPITAL_CITIES_QRC GENERATE_CAPITAL_CITIES_TGT capital-cities
+        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateCapitalCities.cmake
+        capital-cities_generated.txt capital-cities.txt
+        ${CMAKE_CURRENT_SOURCE_DIR}/capital-cities.txt
+        EXTRA_CMAKE_ARGS 
+            -DAPI_URL=${REST_COUNTRIES_URL}
+            -DKEYMAP_FILE=${CMAKE_CURRENT_SOURCE_DIR}/keymap-layouts.txt
+    )
+    list(APPEND SOURCES "${GENERATED_CAPITAL_CITIES_QRC}")
+endif()
 # Create the application target before tools reference it
 if (WIN32)
     # Adding WIN32 prevents a console window being opened on Windows
@@ -760,7 +732,6 @@ if(NOT BUILD_CLI_ONLY)
         wizard/dialogs/AppOptionsDialog.qml
         wizard/dialogs/DebugOptionsDialog.qml
         wizard/dialogs/ConfirmOtpProgramDialog.qml
-        wizard/LanguageSelectionStep.qml
         qmlcomponents/BaseDialog.qml
         qmlcomponents/ImButton.qml
         qmlcomponents/ImButtonRed.qml
@@ -781,26 +752,15 @@ if(NOT BUILD_CLI_ONLY)
         qmlcomponents/OSSelectionListView.qml
         wizard/WizardStepBase.qml
         wizard/WizardContainer.qml
-        wizard/DeviceSelectionStep.qml
-        wizard/OSSelectionStep.qml
-        wizard/EulaAcceptanceStep.qml
+        wizard/EveVersionStep.qml
+        wizard/EveCustomizationStep.qml
         wizard/StorageSelectionStep.qml
-        wizard/HostnameCustomizationStep.qml
-        wizard/IfAndFeaturesCustomizationStep.qml
-        wizard/LocaleCustomizationStep.qml
-        wizard/UserCustomizationStep.qml
-        wizard/WifiCustomizationStep.qml
-        wizard/RemoteAccessStep.qml
-        wizard/SecureBootCustomizationStep.qml
-        wizard/PiConnectCustomizationStep.qml
         wizard/WritingStep.qml
         wizard/DoneStep.qml
         wizard/components/WizardSectionContainer.qml
         wizard/components/WizardFormLabel.qml
         wizard/components/WizardFormGrid.qml
         wizard/components/WizardDescriptionText.qml
-        wizard/components/SshKeyManager.qml
-        wizard/components/QrCode.qml
     )
 
     set_source_files_properties(Style.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -815,6 +775,7 @@ if(NOT BUILD_CLI_ONLY)
         urlfmt.cpp
         clipboardhelper.cpp
         platformhelper.cpp
+        evereleasefetcher.cpp
     )
 endif()
 

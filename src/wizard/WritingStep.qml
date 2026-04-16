@@ -56,7 +56,10 @@ WizardStepBase {
         }
     }
     backButtonAccessibleDescription: qsTr("Return to previous customization step")
-    nextButtonEnabled: root.isWriting || root.isComplete || (!beginWriteDelay.running && ImageWriterSingleton.readyToWrite())
+    // _srcReady is set true in Component.onCompleted after setSrc() — this makes the
+    // nextButtonEnabled binding re-evaluate once the image source is configured.
+    property bool _srcReady: false
+    nextButtonEnabled: root.isWriting || root.isComplete || (!beginWriteDelay.running && root._srcReady && imageWriter.readyToWrite())
     showBackButton: true
 
     readonly property bool isWriting: {
@@ -73,17 +76,8 @@ WizardStepBase {
     property int writeThroughputKBps: 0
     property string operationWarning: ""  // Non-fatal warning message (e.g., sync fallback)
     property bool isIndeterminateProgress: false  // True when we can't determine accurate progress (e.g., gz files >4GB)
-    readonly property bool anyCustomizationsApplied: (
-        wizardContainer.customizationSupported && (
-            wizardContainer.hostnameConfigured ||
-            wizardContainer.localeConfigured ||
-            wizardContainer.userConfigured ||
-            wizardContainer.wifiConfigured ||
-            wizardContainer.sshEnabled ||
-            wizardContainer.piConnectEnabled ||
-            wizardContainer.featUsbGadgetEnabled
-        )
-    )
+    // For EVE, customizations are always shown when the eveConfig has any non-empty field
+    readonly property bool anyCustomizationsApplied: false
 
     // Disable back while writing
     backButtonEnabled: !root.isWriting
@@ -124,29 +118,9 @@ WizardStepBase {
                 columnSpacing: Style.formColumnSpacing
                 rowSpacing: Style.spacingSmall
 
-                FocusableText {
-                    id: deviceLabel
-                    text: CommonStrings.device
-                    font.pointSize: Style.fontSizeDescription
-                    font.family: Style.fontFamily
-                    color: Style.formLabelColor
-                    Accessible.name: text + " " + (root.wizardContainer.selectedDeviceName || CommonStrings.noDeviceSelected)
-                }
-
-                MarqueeText {
-                    id: deviceValue
-                    text: root.wizardContainer.selectedDeviceName || CommonStrings.noDeviceSelected
-                    font.pointSize: Style.fontSizeDescription
-                    font.family: Style.fontFamilyBold
-                    font.bold: true
-                    color: Style.formLabelColor
-                    Layout.fillWidth: true
-                    Accessible.ignored: true  // Read as part of the label
-                }
-
-                FocusableText {
+                Text {
                     id: osLabel
-                    text: qsTr("Operating system:")
+                    text: qsTr("EVE OS image:")
                     font.pointSize: Style.fontSizeDescription
                     font.family: Style.fontFamily
                     color: Style.formLabelColor
@@ -254,17 +228,7 @@ WizardStepBase {
                         id: customizationsColumn
                         width: parent.width
                         spacing: Style.spacingXSmall
-                        Text { textFormat: Text.PlainText; text: "• " + CommonStrings.hostnameConfigured;      font.pointSize: Style.fontSizeDescription; font.family: Style.fontFamily; color: Style.formLabelColor;     visible: root.wizardContainer.hostnameConfigured;         Accessible.role: Accessible.ListItem; Accessible.name: text }
-                        Text { textFormat: Text.PlainText; text: "• " + CommonStrings.localeConfigured;        font.pointSize: Style.fontSizeDescription; font.family: Style.fontFamily; color: Style.formLabelColor;     visible: root.wizardContainer.localeConfigured;           Accessible.role: Accessible.ListItem; Accessible.name: text }
-                        Text { textFormat: Text.PlainText; text: "• " + CommonStrings.userAccountConfigured;   font.pointSize: Style.fontSizeDescription; font.family: Style.fontFamily; color: Style.formLabelColor;     visible: root.wizardContainer.userConfigured;             Accessible.role: Accessible.ListItem; Accessible.name: text }
-                        Text { textFormat: Text.PlainText; text: "• " + CommonStrings.wifiConfigured;          font.pointSize: Style.fontSizeDescription; font.family: Style.fontFamily; color: Style.formLabelColor;     visible: root.wizardContainer.wifiConfigured;             Accessible.role: Accessible.ListItem; Accessible.name: text }
-                        Text { textFormat: Text.PlainText; text: "• " + CommonStrings.sshEnabled;              font.pointSize: Style.fontSizeDescription; font.family: Style.fontFamily; color: Style.formLabelColor;     visible: root.wizardContainer.sshEnabled;                 Accessible.role: Accessible.ListItem; Accessible.name: text }
-                        Text { textFormat: Text.PlainText; text: "• " + CommonStrings.piConnectEnabled;        font.pointSize: Style.fontSizeDescription; font.family: Style.fontFamily; color: Style.formLabelColor;     visible: root.wizardContainer.piConnectEnabled;           Accessible.role: Accessible.ListItem; Accessible.name: text }
-                        Text { textFormat: Text.PlainText; text: "• " + CommonStrings.usbGadgetEnabled;        font.pointSize: Style.fontSizeDescription; font.family: Style.fontFamily; color: Style.formLabelColor;     visible: root.wizardContainer.featUsbGadgetEnabled;       Accessible.role: Accessible.ListItem; Accessible.name: text }
-                        Text { textFormat: Text.PlainText; text: "• " + CommonStrings.i2cEnabled;              font.pointSize: Style.fontSizeDescription; font.family: Style.fontFamily; color: Style.formLabelColor;     visible: root.wizardContainer.ifI2cEnabled;               Accessible.role: Accessible.ListItem; Accessible.name: text }
-                        Text { textFormat: Text.PlainText; text: "• " + CommonStrings.spiEnabled;              font.pointSize: Style.fontSizeDescription; font.family: Style.fontFamily; color: Style.formLabelColor;     visible: root.wizardContainer.ifSpiEnabled;               Accessible.role: Accessible.ListItem; Accessible.name: text }
-                        Text { textFormat: Text.PlainText; text: "• " + CommonStrings.onewireEnabled;          font.pointSize: Style.fontSizeDescription; font.family: Style.fontFamily; color: Style.formLabelColor;     visible: root.wizardContainer.if1WireEnabled;             Accessible.role: Accessible.ListItem; Accessible.name: text }
-                        Text { textFormat: Text.PlainText; text: "• " + CommonStrings.serialConfigured;        font.pointSize: Style.fontSizeDescription; font.family: Style.fontFamily; color: Style.formLabelColor;     visible: root.wizardContainer.ifSerial !== "" && root.wizardContainer.ifSerial !== "Disabled"; Accessible.role: Accessible.ListItem; Accessible.name: text }
+                        // EVE OS imager: no RPi-specific customizations
                     }
                 }
                 ScrollBar.vertical: ScrollBar {
@@ -690,14 +654,41 @@ WizardStepBase {
 
     // Update isWriting state when write completes
     Connections {
-        target: ImageWriterSingleton
+        target: imageWriter
+
+        function onWriteProgress(now, total) {
+            if (root.isWriting) {
+                if (root.isIndeterminateProgress) {
+                    var bytesWrittenMB = Math.round(now / (1024 * 1024))
+                    progressText.text = qsTr("Writing… %1 MB written").arg(bytesWrittenMB)
+                } else {
+                    var progress = total > 0 ? (now / total) * 100 : 0
+                    progressBar.value = progress
+                    progressText.text = qsTr("Writing… %1%").arg(Math.round(progress))
+                }
+            }
+        }
+
+        function onVerifyProgress(now, total) {
+            if (root.isWriting) {
+                root.operationWarning = ""
+                var progress = total > 0 ? (now / total) * 100 : 0
+                progressBar.value = progress
+                progressText.text = qsTr("Verifying… %1%").arg(Math.round(progress))
+            }
+        }
+
+        function onPreparationStatusUpdate(msg) {
+            if (root.isWriting) {
+                progressText.text = msg
+            }
+        }
+
         function onSuccess() {
             progressText.text = qsTr("Write completed successfully!")
-            root.speak(progressText.text)
-
-            // Automatically advance to the done screen
-            root.wizardContainer.nextStep()
+            wizardContainer.nextStep()
         }
+
         function onError(msg) {
             progressText.text = qsTr("Write failed: %1").arg(msg)
             root.speak(progressText.text)
@@ -716,12 +707,12 @@ WizardStepBase {
                 progressBar.value = 100
             }
         }
-        
+
         function onBottleneckStatusChanged(status, throughputKBps) {
             root.bottleneckStatus = status
             root.writeThroughputKBps = throughputKBps
         }
-        
+
         function onOperationWarning(message) {
             root.operationWarning = message
         }
@@ -738,6 +729,24 @@ WizardStepBase {
     onAnyCustomizationsAppliedChanged: rebuildFocusOrder()
     
     Component.onCompleted: {
+        // Configure image source and EVE config whenever this step is shown
+        var cfg = root.wizardContainer
+        if (cfg.useLocalImage && cfg.eveLocalImagePath.length > 0) {
+            root.imageWriter.setSrc("file://" + cfg.eveLocalImagePath)
+        } else if (cfg.eveDownloadUrl.length > 0) {
+            // Use the URL and size resolved by EveVersionStep (Phase 2 live releases)
+            root.imageWriter.setSrc(cfg.eveDownloadUrl,
+                                    cfg.eveDownloadSize, cfg.eveDownloadSize,
+                                    "", false, "EVE OS", cfg.selectedOsName)
+        } else if (cfg.eveVersion.length > 0) {
+            // Fallback: construct URL from version/arch/hv/platform
+            var assetName = cfg.eveArch + "." + cfg.eveHypervisor + "." + cfg.evePlatform + ".installer.raw"
+            var dlUrl = "https://github.com/lf-edge/eve/releases/download/" + cfg.eveVersion + "/" + assetName
+            root.imageWriter.setSrc(dlUrl, 0, 0, "", false, "EVE OS", cfg.selectedOsName)
+        }
+        root.imageWriter.setEveConfig(cfg.eveConfig)
+        root._srcReady = true    // unblock the Write button binding
+
         // Register summary section as first focus group
         registerFocusGroup("summary", function() {
             var items = []
@@ -745,7 +754,6 @@ WizardStepBase {
                 // Only include text labels when screen reader is active
                 if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
                     items.push(summaryHeading)
-                    items.push(deviceLabel)
                     items.push(osLabel)
                     items.push(storageLabel)
                 }
