@@ -27,26 +27,9 @@ BaseDialog {
     property bool isSaveDialog: false
     property string suggestedFilename: ""
 
-    // Where an open dialog's "Removable drives" leads. Empty means the
-    // platform's usual place; a caller that mounts drives itself, as the
-    // embedded build does, says where it put them.
-    property string removableDrivesFolder: ""
-    onRemovableDrivesFolderChanged: {
-        if (!dialog.isSaveDialog && placesModel.count > 0)
-            placesModel.setProperty(0, "url", dialog._removableDrivesPath())
-    }
-
-    function _removableDrivesPath() {
-        if (dialog.removableDrivesFolder.length > 0)
-            return dialog.removableDrivesFolder
-        if (Qt.platform.os === "linux")
-            return "file:///mnt"
-        if (Qt.platform.os === "osx" || Qt.platform.os === "darwin")
-            return "file:///Volumes"
-        // Windows lists every drive at the root, and anything else has
-        // nowhere better to go.
-        return "file:///"
-    }
+    // When true, hidden files and folders (dot-files) are shown in the listing.
+    // Enable for dialogs where keys/certs may live in hidden dirs (e.g. ~/.ssh).
+    property bool showHiddenFiles: false
 
     // Use Dialog's built-in accepted/rejected signals; do not redeclare to avoid overrides
 
@@ -187,6 +170,7 @@ BaseDialog {
         showDirs: true
         showFiles: true
         showDotAndDotDot: true
+        showHidden: dialog.showHiddenFiles
         nameFilters: dialog._extractGlobs(dialog.nameFilters)
         sortField: FolderListModel.Name
         sortReversed: false
@@ -199,6 +183,7 @@ BaseDialog {
         showDirs: true
         showFiles: false
         showDotAndDotDot: false
+        showHidden: dialog.showHiddenFiles
         sortField: FolderListModel.Name
         sortReversed: false
         nameFilters: ["*"]
@@ -211,6 +196,7 @@ BaseDialog {
         showDirs: false
         showFiles: true
         showDotAndDotDot: false
+        showHidden: dialog.showHiddenFiles
         sortField: FolderListModel.Name
         sortReversed: false
         nameFilters: dialog._getImageGlobs(dialog.nameFilters)
