@@ -27,10 +27,10 @@ ApplicationWindow {
     // Expose overlay root to child components for dialog parenting
     readonly property alias overlayRootItem: overlayRoot
 
-    width: ImageWriterSingleton.isEmbeddedMode() ? -1 : Style.scaled(680)
-    height: ImageWriterSingleton.isEmbeddedMode() ? -1 : Style.scaled(450)
-    minimumWidth: ImageWriterSingleton.isEmbeddedMode() ? -1 : Style.scaled(680)
-    minimumHeight: ImageWriterSingleton.isEmbeddedMode() ? -1 : Style.scaled(420)
+    width: imageWriter.isEmbeddedMode() ? -1 : Style.scaled(680)
+    height: imageWriter.isEmbeddedMode() ? -1 : Style.scaled(580)
+    minimumWidth: imageWriter.isEmbeddedMode() ? -1 : Style.scaled(680)
+    minimumHeight: imageWriter.isEmbeddedMode() ? -1 : Style.scaled(560)
 
     // Track custom repo host for title display
     property string customRepoHost: ImageWriterSingleton.customRepoHost()
