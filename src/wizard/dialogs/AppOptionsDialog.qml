@@ -135,7 +135,7 @@ BaseDialog {
             ImOptionPill {
                 id: chkTelemetry
                 text: qsTr("Enable anonymous statistics (telemetry)")
-                accessibleDescription: qsTr("Send anonymous usage statistics to help improve EVE OS Imager")
+                accessibleDescription: qsTr("Send anonymous usage statistics to help improve EVE Imager")
                 helpLabel: imageWriter.isEmbeddedMode() ? "" : qsTr("What is this?")
                 helpUrl: imageWriter.isEmbeddedMode() ? "" : "https://github.com/lf-edge/eve"
                 Layout.fillWidth: true
@@ -237,7 +237,7 @@ BaseDialog {
                 id: saveButton
                 objectName: "optionsSaveButton"
                 text: qsTr("Save")
-                accessibleDescription: qsTr("Save the selected options and apply them to EVE OS Imager")
+                accessibleDescription: qsTr("Save the selected options and apply them to EVE Imager")
                 Layout.minimumWidth: Style.buttonWidthMinimum
                 activeFocusOnTab: true
                 onClicked: {
@@ -348,7 +348,7 @@ BaseDialog {
             font.family: Style.fontFamily
             color: Style.textDescriptionColor
             Layout.fillWidth: true
-            text: qsTr("If you disable warnings, EVE OS Imager will <b>not show confirmation prompts before writing images</b>. You will still be required to <b>type the exact name</b> when selecting a system drive.")
+            text: qsTr("If you disable warnings, EVE Imager will <b>not show confirmation prompts before writing images</b>. You will still be required to <b>type the exact name</b> when selecting a system drive.")
             Accessible.role: Accessible.StaticText
             Accessible.name: text.replace(/<[^>]+>/g, '')  // Strip HTML tags for accessibility
         }
