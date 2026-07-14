@@ -1,6 +1,6 @@
 #include <windows.h>
 
-IDI_ICON1 ICON DISCARDABLE "../src/icons/rpi-imager.ico"
+IDI_ICON1 ICON DISCARDABLE "../src/icons/eve-imager.ico"
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "rpi-imager.manifest"
 
 1 VERSIONINFO
@@ -11,8 +11,8 @@ PRODUCTVERSION @IMAGER_VERSION_MAJOR@,@IMAGER_VERSION_MINOR@,@IMAGER_VERSION_PAT
     {
         BLOCK "040904b0"
         {
-            VALUE "CompanyName",     "@RPI_IMAGER_PUBLISHER_ORG@"
-            VALUE "FileDescription", "Raspberry Pi Imager"
+            VALUE "CompanyName",     "ZEDEDA, Inc."
+            VALUE "FileDescription", "EVE Imager"
             VALUE "FileVersion",     "@IMAGER_VERSION_STR@"
             VALUE "ProductVersion",  "@IMAGER_VERSION_STR@"
         }
