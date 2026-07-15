@@ -85,7 +85,7 @@ BaseDialog {
             id: noButton
             objectName: "updateNoButton"
             text: CommonStrings.no
-            accessibleDescription: qsTr("Continue using the current version of Raspberry Pi Imager")
+            accessibleDescription: qsTr("Continue using the current version of EVE Imager")
             activeFocusOnTab: true
             onClicked: {
                 root.reject()
@@ -97,9 +97,9 @@ BaseDialog {
             objectName: "updateYesButton"
             text: qsTr("Update")
             // Make the primary action button wider to encourage clicking
-            Layout.minimumWidth: Style.scaled(180)
-            implicitWidth: Style.scaled(180)
-            accessibleDescription: qsTr("Open the Raspberry Pi website in your browser to download the latest version")
+            Layout.minimumWidth: Style.buttonWidthMinimum * 1.5
+            implicitWidth: Style.buttonWidthMinimum * 1.5
+            accessibleDescription: qsTr("Open the EVE Imager releases page in your browser to download the latest version")
             activeFocusOnTab: true
             onClicked: {
                 root.openDownloadPage()
