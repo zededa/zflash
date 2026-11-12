@@ -169,10 +169,9 @@ public:
     /* Cancel write */
     Q_INVOKABLE void cancelWrite();
 
-    /* Manually eject the written drive (retry after a failed background
-       eject, or first eject when auto-eject is disabled). Runs on a
-       background thread; progress is reported via ejectState. */
-    Q_INVOKABLE void ejectDrive();
+    /* Forget the outcome of the previous write (succeeded, failed or cancelled)
+       so that a new one can be set up. No effect while a write is in progress. */
+    Q_INVOKABLE void resetWriteState();
 
     /* Skip cache verification and proceed with download */
     Q_INVOKABLE void skipCacheVerification();

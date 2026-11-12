@@ -38,11 +38,29 @@ set(ENABLE_ZSTD ON CACHE BOOL "")
 set(POSIX_REGEX_LIB "libc" CACHE STRING "" FORCE)
 set(LIBARCHIVE_VERSION "3.8.11")
 
-rpi_imager_fetch_git_or_vendor(libarchive
-    VENDOR_DIR libarchive
-    VENDOR_MARKER CMakeLists.txt
+# zstd support.
+#
+# libarchive decides whether it can call libzstd directly by link-testing
+# ZSTD_decompressStream & co. against ${ZSTD_LIBRARY} at configure time
+# (CHECK_FUNCTION_EXISTS). Our zstd is the bundled one, which has not been
+# built yet when libarchive is configured, so that link test always fails.
+# libarchive then still accepts zstd input, but by spawning an external
+# "zstd -d -qq" program - which does not exist on end-user machines, so
+# writing a .zst image failed with:
+#   "Can't initialize filter; unable to run program "zstd -d -qq""
+#
+# The bundled zstd (see zstd.cmake) is known to provide these functions, so
+# answer the checks up front; CHECK_FUNCTION_EXISTS skips a result that is
+# already in the cache. INTERNAL implies FORCE, which also repairs build
+# directories that cached the failed result.
+set(HAVE_LIBZSTD 1 CACHE INTERNAL "bundled zstd provides ZSTD_decompressStream")
+set(HAVE_ZSTD_compressStream 1 CACHE INTERNAL "bundled zstd provides ZSTD_compressStream")
+set(HAVE_ZSTD_minCLevel 1 CACHE INTERNAL "bundled zstd provides ZSTD_minCLevel")
+
+FetchContent_Declare(libarchive
     GIT_REPOSITORY https://github.com/libarchive/libarchive.git
     GIT_TAG v${LIBARCHIVE_VERSION}
+    ${USE_OVERRIDE_FIND_PACKAGE}
 )
 FetchContent_GetProperties(libarchive)
 if(NOT libarchive_POPULATED)
@@ -78,15 +96,8 @@ rpi_imager_sbom_add_component(libarchive
 if (TARGET archive_static AND TARGET ZLIB::ZLIB)
     add_dependencies(archive_static ZLIB::ZLIB)
 endif()
-if (TARGET archive_static AND TARGET libzstd_shared)
-    add_dependencies(archive_static libzstd_shared)
-endif()
-if (TARGET archive_static AND TARGET bz2_static)
-    # libarchive already links it: BZIP2_LIBRARIES goes into its ADDITIONAL_LIBS.
-    # This only orders the build, and does not link it a second time -- libarchive
-    # uses the plain target_link_libraries signature throughout, so adding the
-    # keyword form against the same target is rejected outright.
-    add_dependencies(archive_static bz2_static)
+if (TARGET archive_static AND TARGET libzstd_static)
+    add_dependencies(archive_static libzstd_static)
 endif()
 
 unset(POSIX_REGEX_LIB)

@@ -776,6 +776,14 @@ WizardStepBase {
             progressText.text = qsTr("Write failed")
         }
 
+        // The user cancelled the write: go back to the summary, ready to
+        // write again (this is what the Cancel button's description promises).
+        // Without this the step stayed on an empty progress view with the
+        // Write button disabled.
+        function onCancelled() {
+            root.imageWriter.resetWriteState()
+        }
+
         function onFinalizing() {
             if (root.isWriting) {
                 // Same string as onFinalizing() above, deliberately. It used
@@ -816,9 +824,18 @@ WizardStepBase {
         if (cfg.useLocalImage && cfg.eveLocalImagePath.length > 0) {
             root.imageWriter.setSrc("file://" + cfg.eveLocalImagePath)
         } else if (cfg.eveDownloadUrl.length > 0) {
-            // Use the URL and size resolved by EveVersionStep (Phase 2 live releases)
+            // Use the URL and size resolved by EveVersionStep (Phase 2 live releases).
+            // The GitHub asset size is the *download* size. It only equals the size of
+            // the image written to the device for uncompressed assets (.raw / .iso).
+            // For compressed assets (.raw.zst, legacy .img) the extracted size is
+            // what EveVersionStep read from the file's header (eveImageSize), or 0
+            // ("unknown") if that was not possible — never the compressed size, which
+            // the writer would reject as "not a multiple of 512 bytes". With a known
+            // size the writer refuses drives that are too small before touching them
+            // and can show a percentage.
+            var extractSize = cfg.eveIsCompressedImage ? cfg.eveImageSize : cfg.eveDownloadSize
             root.imageWriter.setSrc(cfg.eveDownloadUrl,
-                                    cfg.eveDownloadSize, cfg.eveDownloadSize,
+                                    cfg.eveDownloadSize, extractSize,
                                     "", false, "EVE OS", cfg.selectedOsName)
         } else if (cfg.eveVersion.length > 0) {
             // Fallback: construct URL from version/arch/hv/platform
