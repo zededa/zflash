@@ -16,6 +16,10 @@
         <file>fonts/Roboto-Bold.ttf</file>
         <file>fonts/Roboto-Light.ttf</file>
         <file>fonts/Roboto-Regular.ttf</file>
+        <file>fonts/Inter-Regular.ttf</file>
+        <file>fonts/Inter-Medium.ttf</file>
+        <file>fonts/Inter-SemiBold.ttf</file>
+        <file>fonts/Inter-Bold.ttf</file>
 
         <file>icons/ic_chevron_left_40px.svg</file>
         <file>icons/ic_chevron_right_40px.svg</file>
@@ -43,6 +47,8 @@
         <file>icons/eve-logo.svg</file>
         <file>icons/eve-wordmark.svg</file>
         <file>icons/eve-wordmark.png</file>
+        <file>icons/zededa-wordmark-on-light.svg</file>
+        <file>icons/zededa-wordmark-on-dark.svg</file>
         <file>icons/cat_digital_signage.png</file>
         <file>qmlcomponents/ImOptionPill.qml</file>
         <file>qmlcomponents/ImTextField.qml</file>

@@ -303,7 +303,7 @@ BaseDialog {
             text: dialog.dialogTitle
             font.pointSize: Style.fontSizeHeading
             font.family: Style.fontFamilyBold
-            font.bold: true
+            font.weight: Style.fontWeightSemiBold
             color: Style.formLabelColor
         }
         
@@ -544,7 +544,7 @@ BaseDialog {
                             dialog.currentFolder = fileUrl
                         }
                     }
-                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: Style.scrollBarWidth }
+                    ScrollBar.vertical: ImScrollBar { policy: ScrollBar.AsNeeded; width: Style.scrollBarWidth }
                     Keys.onUpPressed: {
                         if (currentIndex > 0) {
                             currentIndex--
@@ -588,11 +588,42 @@ BaseDialog {
                 id: fileListScrollView
                 anchors.fill: parent
                 activeFocusOnTab: false  // Don't focus the ScrollView itself, only its children
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded; width: Style.scrollBarWidth }
-
-                // This used to carry its own Up/Down/Enter/Return handlers
-                // and a currentFileIndex to go with them. They could not
-                // work, and were removed rather than covered.
+                ScrollBar.vertical: ImScrollBar { policy: ScrollBar.AsNeeded; width: Style.scrollBarWidth }
+                
+                property int currentFileIndex: -1
+                
+                Keys.onUpPressed: {
+                    if (currentFileIndex > 0) {
+                        currentFileIndex--
+                        // Update selection
+                        var fileItem = fileColumn.children[currentFileIndex + 1] // +1 because of up entry
+                        if (fileItem && fileItem.fileUrl) {
+                            dialog.selectedFile = fileItem.fileUrl
+                        }
+                    }
+                }
+                Keys.onDownPressed: {
+                    if (currentFileIndex < filesOnlyModel.count - 1) {
+                        currentFileIndex++
+                        // Update selection
+                        var fileItem = fileColumn.children[currentFileIndex + 1] // +1 because of up entry
+                        if (fileItem && fileItem.fileUrl) {
+                            dialog.selectedFile = fileItem.fileUrl
+                        }
+                    }
+                }
+                Keys.onEnterPressed: {
+                    if (dialog.selectedFile && String(dialog.selectedFile).length > 0) {
+                        dialog.close()
+                        dialog.accepted()
+                    }
+                }
+                Keys.onReturnPressed: {
+                    if (dialog.selectedFile && String(dialog.selectedFile).length > 0) {
+                        dialog.close()
+                        dialog.accepted()
+                    }
+                }
 
                 Column {
                     id: fileColumn

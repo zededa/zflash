@@ -67,36 +67,39 @@ ComboBox {
     selectTextByMouse: true
     editable: false
 
-    // The Material style's content item is a read-only TextField, which cannot
-    // elide, so a field squeezed below its content width clips mid-character. A
-    // plain Text can elide, so use one and mirror the style's own metrics. Only
-    // the rendering is shortened - displayText, currentText and the accessible
-    // name all keep the full string. Every box in the app is non-editable; an
-    // editable one would need the style's TextField content item back.
+    // Closed state: a plain field with a thin border and a chevron, as in the
+    // ZEDEDA product UI (replaces the Material outlined look)
+    implicitHeight: Style.scaled(40)
+    topInset: 0
+    bottomInset: 0
+    leftPadding: Style.spacingSmallPlus
+    rightPadding: Style.scaled(34)
+
+    background: Rectangle {
+        radius: (root.imageWriter && root.imageWriter.isEmbeddedMode()) ? Style.buttonBorderRadiusEmbedded : Style.controlBorderRadius
+        color: root.enabled ? Style.surface : Style.surface2
+        border.color: root.indicateError ? Style.err
+                      : (root.activeFocus || root.popup.visible) ? Style.accent : Style.border
+        border.width: (root.activeFocus || root.popup.visible) ? 2 : 1
+        antialiasing: true
+    }
+
     contentItem: Text {
-        leftPadding: root.Material.textFieldHorizontalPadding
-        topPadding: root.Material.textFieldVerticalPadding
-        bottomPadding: root.Material.textFieldVerticalPadding
-
-        text: root.editable ? root.editText : root.displayText
+        text: root.displayText
         font: root.font
-        color: root.enabled ? root.Material.foreground : root.Material.hintTextColor
-        elide: Text.ElideRight
+        color: root.enabled ? Style.text : Style.disabledText
         verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
     }
 
-    // ComboBox mirrors editText from its content item only while that item is a
-    // TextInput, and ours no longer is. Call sites read editText on these
-    // (always non-editable) boxes to persist the selection, so keep the mirror
-    // explicit rather than leaving them reading an empty string.
-    function syncEditText() {
-        if (!editable)
-            editText = displayText
+    indicator: ImIcon {
+        x: root.width - width - Style.spacingSmallPlus
+        y: (root.height - height) / 2
+        name: "chevron-down"
+        size: Style.scaled(16)
+        color: root.enabled ? Style.muted : Style.disabledText
     }
-
-    onDisplayTextChanged: root.syncEditText()
-    Component.onCompleted: root.syncEditText()
-
+    
     ListModel {
         id: filteredModel
     }
@@ -253,8 +256,8 @@ ComboBox {
         }
         
         background: Rectangle {
-            color: Style.mainBackgroundColor
-            radius: Style.cornerRadius(Style.sectionBorderRadius)
+            color: Style.surface
+            radius: (root.imageWriter && root.imageWriter.isEmbeddedMode()) ? Style.sectionBorderRadiusEmbedded : Style.controlBorderRadius
             border.color: Style.popupBorderColor
             border.width: Style.sectionBorderWidth
             antialiasing: true
@@ -351,7 +354,17 @@ ComboBox {
                     font: root.font
                     elide: Text.ElideRight
                     verticalAlignment: Text.AlignVCenter
-                    color: root.indicateError ? Style.formLabelErrorColor : Style.textDescriptionColor
+                    leftPadding: Style.spacingXSmall
+                    color: root.indicateError ? Style.formLabelErrorColor
+                         : filterDelegate.highlighted ? Style.accentText : Style.text
+                }
+
+                // The list's own highlight marks the current row; this only adds hover
+                background: Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    radius: Style.controlBorderRadius - 2
+                    color: filterDelegate.hovered && !filterDelegate.highlighted ? Style.surface2 : "transparent"
                 }
                 
                 highlighted: dropdownList.currentIndex === filterDelegate.index
@@ -428,9 +441,8 @@ ComboBox {
             // Custom highlight that respects popup border radius
             highlight: Rectangle {
                 color: Style.listViewHighlightColor
-                radius: Style.cornerRadius(Style.sectionBorderRadius)
-                border.color: dropdownList.activeFocus ? Style.buttonFocusedBackgroundColor : "transparent"
-                border.width: dropdownList.activeFocus ? 2 : 0
+                radius: (root.imageWriter && root.imageWriter.isEmbeddedMode()) ? Style.sectionBorderRadiusEmbedded : Style.controlBorderRadius - 2
+                border.width: 0
                 antialiasing: true
                 
                 anchors.margins: 2
@@ -439,7 +451,7 @@ ComboBox {
                 anchors.rightMargin: 2 + Style.scrollBarWidth
             }
             
-            ScrollBar.vertical: ScrollBar {
+            ScrollBar.vertical: ImScrollBar {
                 policy: dropdownList.contentHeight > dropdownList.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
                 width: Style.scrollBarWidth
             }

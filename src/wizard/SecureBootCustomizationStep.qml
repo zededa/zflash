@@ -192,8 +192,8 @@ WizardStepBase {
                         text: qsTr("OTP Secure Boot Provisioning")
                         font.family: Style.fontFamily
                         font.pointSize: Style.fontSizeSubtitle
-                        font.bold: true
-                        color: Style.formLabelColor
+                        font.weight: Style.fontWeightSemiBold
+                        color: Style.textTitleColor
                     }
 
                     Text {

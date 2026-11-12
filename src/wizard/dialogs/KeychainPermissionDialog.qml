@@ -60,7 +60,7 @@ BaseDialog {
         text: qsTr("Fill in the Wi-Fi password?")
         font.pointSize: Style.fontSizeHeading
         font.family: Style.fontFamilyBold
-        font.bold: true
+        font.weight: Style.fontWeightSemiBold
         color: Style.formLabelColor
         Layout.fillWidth: true
     }

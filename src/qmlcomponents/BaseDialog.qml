@@ -58,7 +58,7 @@ Dialog {
     
     // Custom modal overlay background
     Overlay.modal: Rectangle {
-        color: Qt.rgba(0, 0, 0, 0.3)
+        color: Style.scrim
         Behavior on opacity {
             NumberAnimation {
                 duration: PlatformHelper.prefersReducedMotion ? 0 : 150
@@ -71,8 +71,8 @@ Dialog {
     
     // Set the dialog background directly
     background: Rectangle {
-        color: Style.titleBackgroundColor
-        radius: Style.cornerRadius(Style.sectionBorderRadius)
+        color: Style.surface
+        radius: (root.imageWriter && root.imageWriter.isEmbeddedMode()) ? Style.sectionBorderRadiusEmbedded : Style.sectionBorderRadius
         border.color: Style.popupBorderColor
         border.width: Style.sectionBorderWidth
         antialiasing: true  // Smooth edges at non-integer scale factors

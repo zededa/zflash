@@ -738,8 +738,14 @@ if(NOT BUILD_CLI_ONLY)
         qmlcomponents/ImButtonRed.qml
         qmlcomponents/ImCheckBox.qml
         qmlcomponents/ImComboBox.qml
-        qmlcomponents/FocusableText.qml
-        qmlcomponents/FocusableHeading.qml
+        qmlcomponents/ImIcon.qml
+        qmlcomponents/ImIconButton.qml
+        qmlcomponents/ImTabButton.qml
+        qmlcomponents/ImCard.qml
+        qmlcomponents/ImPill.qml
+        qmlcomponents/ImBanner.qml
+        qmlcomponents/ImScrollBar.qml
+        qmlcomponents/ImProgressBar.qml
         qmlcomponents/ImFileDialog.qml
         qmlcomponents/ImSaveFileDialog.qml
         qmlcomponents/ImRadioButton.qml
