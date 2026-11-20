@@ -248,6 +248,13 @@ if (WIN32)
   endif()
 
   set(IMAGER_SIGNED_APP OFF CACHE BOOL "Sign Imager and its installer as part of the build. Requires a valid Code Signing certificate.")
+  set(IMAGER_SIGN_CERT_SHA1 "" CACHE STRING "SHA1 thumbprint of the code signing certificate (CurrentUser\\My store). Empty: let signtool pick the best one (/a).")
+  set(IMAGER_SIGN_TIMESTAMP_URL "http://timestamp.digicert.com" CACHE STRING "RFC 3161 timestamp server used when signing. Empty: do not timestamp.")
+  # Remote signing (e.g. Azure Artifact Signing): signtool loads this library and its
+  # metadata file instead of using a certificate from the local store. Paths must not
+  # contain spaces, because Inno Setup passes the signing command line unquoted.
+  set(IMAGER_SIGN_DLIB "" CACHE FILEPATH "Signing library passed to signtool /dlib (e.g. Azure.CodeSigning.Dlib.dll). Empty: sign with a local certificate.")
+  set(IMAGER_SIGN_DLIB_METADATA "" CACHE FILEPATH "Metadata file passed to signtool /dmdf together with IMAGER_SIGN_DLIB.")
 endif()
 
 if (APPLE)

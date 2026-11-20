@@ -237,8 +237,10 @@ file(WRITE "${_dmg_extra_vars}"
     "set(IMAGER_SIGNING_IDENTITY \"${IMAGER_SIGNING_IDENTITY}\")\n"
     "set(IMAGER_NOTARIZE_APP \"${IMAGER_NOTARIZE_APP}\")\n"
     "set(IMAGER_NOTARIZE_KEYCHAIN_PROFILE \"${IMAGER_NOTARIZE_KEYCHAIN_PROFILE}\")\n"
-    "set(RPI_IMAGER_SBOM_INPUTS \"${RPI_IMAGER_SBOM_INPUTS}\")\n"
-    "set(RPI_IMAGER_SBOM_GENERATOR \"${RPI_IMAGER_SBOM_GENERATOR}\")\n"
+    "set(APP_NAME \"${APP_NAME}\")\n"
+    # Same name as the unsigned DMG (CreateUnsignedDMG.cmake); the version is
+    # filled in at build time from the version vars file.
+    "set(FINAL_DMG_PATH \"${CMAKE_BINARY_DIR}/${APP_NAME}-\${IMAGER_VERSION_STR}.dmg\")\n"
 )
 
 if(IMAGER_SIGNED_APP)

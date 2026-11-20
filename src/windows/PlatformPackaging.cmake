@@ -20,18 +20,21 @@ if (IMAGER_SIGNED_APP)
         set(arch x86)
     endif ()
 
+    # Windows 10 SDK versions, newest first. Also needed for inf2cat when
+    # SIGNTOOL is given explicitly (e.g. a newer signtool for remote signing).
+    set(win10_kit_versions)
+    set(regkey "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows Kits\\Installed Roots")
+    set(regval "KitsRoot10")
+    get_filename_component(w10_kits_path "[${regkey};${regval}]" ABSOLUTE CACHE)
+    if (w10_kits_path)
+        message(STATUS "Found Windows 10 kits path: ${w10_kits_path}")
+        file(GLOB w10_kit_versions "${w10_kits_path}/bin/10.*")
+        list(REVERSE w10_kit_versions)
+    endif ()
+    unset(w10_kits_path CACHE)
+
     # Find signtool from Windows 10 SDK
     if (NOT SIGNTOOL)
-        set(win10_kit_versions)
-        set(regkey "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows Kits\\Installed Roots")
-        set(regval "KitsRoot10")
-        get_filename_component(w10_kits_path "[${regkey};${regval}]" ABSOLUTE CACHE)
-        if (w10_kits_path)
-            message(WARNING "Found Windows 10 kits path: ${w10_kits_path}")
-            file(GLOB w10_kit_versions "${w10_kits_path}/bin/10.*")
-            list(REVERSE w10_kit_versions)
-        endif ()
-        unset(w10_kits_path CACHE)
         if (w10_kit_versions)
             find_program(SIGNTOOL
                 NAMES signtool
@@ -54,14 +57,30 @@ if (IMAGER_SIGNED_APP)
 
     add_definitions(-DSIGNTOOL="${SIGNTOOL}")
 
+    # signtool arguments, shared by the post-build steps and the installer
+    set(SIGNTOOL_ARGS sign /fd sha256)
+    if (IMAGER_SIGN_TIMESTAMP_URL)
+        list(APPEND SIGNTOOL_ARGS /tr ${IMAGER_SIGN_TIMESTAMP_URL} /td sha256)
+    endif()
+    if (IMAGER_SIGN_DLIB)
+        if (NOT IMAGER_SIGN_DLIB_METADATA)
+            message(FATAL_ERROR "IMAGER_SIGN_DLIB needs IMAGER_SIGN_DLIB_METADATA")
+        endif()
+        list(APPEND SIGNTOOL_ARGS /dlib ${IMAGER_SIGN_DLIB} /dmdf ${IMAGER_SIGN_DLIB_METADATA})
+    elseif (IMAGER_SIGN_CERT_SHA1)
+        list(APPEND SIGNTOOL_ARGS /sha1 ${IMAGER_SIGN_CERT_SHA1})
+    else()
+        list(APPEND SIGNTOOL_ARGS /a)
+    endif()
+    list(JOIN SIGNTOOL_ARGS " " SIGNTOOL_ARGS_STR)
+    message(STATUS "Code signing command: ${SIGNTOOL} ${SIGNTOOL_ARGS_STR}")
+
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND "${SIGNTOOL}" sign /tr http://timestamp.digicert.com /td sha256 /fd sha256
-                ${_IMAGER_SIGNTOOL_CERT_ARGS}
+        COMMAND "${SIGNTOOL}" ${SIGNTOOL_ARGS}
                 "${CMAKE_BINARY_DIR}/${PROJECT_NAME}.exe")
 
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND "${SIGNTOOL}" sign /tr http://timestamp.digicert.com /td sha256 /fd sha256
-                ${_IMAGER_SIGNTOOL_CERT_ARGS}
+        COMMAND "${SIGNTOOL}" ${SIGNTOOL_ARGS}
                 "${CMAKE_BINARY_DIR}/rpi-imager-callback-relay.exe")
 
     # inf2cat.exe is always x86 regardless of host/target architecture
@@ -103,8 +122,7 @@ if (IMAGER_SIGNED_APP)
         VERBATIM)
 
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND "${SIGNTOOL}" sign /tr http://timestamp.digicert.com /td sha256 /fd sha256
-                ${_IMAGER_SIGNTOOL_CERT_ARGS}
+        COMMAND "${SIGNTOOL}" ${SIGNTOOL_ARGS}
                 "${_DRIVER_STAGING}/rpiboot-winusb.cat"
         COMMENT "Signing WinUSB driver catalog"
         VERBATIM)
@@ -239,7 +257,7 @@ if(ENABLE_INNO_INSTALLER)
                     "${SIGNTOOL} sign /tr http://timestamp.digicert.com /td sha256 /fd sha256 /a $p")
             endif()
             add_custom_target(inno_installer
-                COMMAND "${INNO_COMPILER}" "${CMAKE_CURRENT_BINARY_DIR}/rpi-imager.iss" "/DSIGNING_ENABLED" "/Ssign=${_INNO_SIGNTOOL_ARGS}"
+                COMMAND "${INNO_COMPILER}" "${CMAKE_CURRENT_BINARY_DIR}/rpi-imager.iss" "/DSIGNING_ENABLED" "/Ssign=${SIGNTOOL} ${SIGNTOOL_ARGS_STR} $p"
                 DEPENDS ${PROJECT_NAME} "${CMAKE_CURRENT_BINARY_DIR}/rpi-imager.iss"
                 COMMENT "Building Inno Setup installer"
                 VERBATIM)
