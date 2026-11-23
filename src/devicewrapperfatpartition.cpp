@@ -361,6 +361,28 @@ void DeviceWrapperFatPartition::setFAT(uint32_t cluster, uint32_t value)
         setFAT32(cluster, value);
 }
 
+/* Mark `cluster` as the last one of its file.
+ * Each FAT type has its own entry size: writing a FAT16 or FAT32 marker into
+ * a FAT12 table overwrites the entries of other clusters. */
+void DeviceWrapperFatPartition::markEndOfChain(uint32_t cluster)
+{
+    if (_type == FAT12)
+        setFAT12(cluster, 0xFFF);
+    else if (_type == FAT16)
+        setFAT16(cluster, 0xFFFF);
+    else
+        setFAT32(cluster, 0xFFFFFFF);
+}
+
+bool DeviceWrapperFatPartition::isEndOfChain(uint32_t value) const
+{
+    if (_type == FAT12)
+        return value > 0xFF7;
+    if (_type == FAT16)
+        return value > 0xFFF7;
+    return value > 0xFFFFFF7;
+}
+
 uint32_t DeviceWrapperFatPartition::getFAT(uint32_t cluster)
 {
     if (_type == FAT12)
@@ -969,16 +991,36 @@ void DeviceWrapperFatPartition::writeFile(const QString &filename, const QByteAr
     int clustersNeeded = (contents.length() + _bytesPerCluster - 1) / _bytesPerCluster;
     struct dir_entry entry;
 
-    /* Any directory named along the way that is not there yet is made. A
-       component naming an existing file is refused outright: placing the
-       file in the root instead would leave it where no caller looks. */
-    QString leaf;
-    uint32_t dirCluster = 0;
-    if (!resolveDirectoryPath(filename, leaf, dirCluster, true))
-        throw std::runtime_error("Cannot write to: " + filename.toStdString());
+    // A path such as "DevicePortConfig/override.json": walk into each folder.
+    // openDir() and everything built on it then work inside that folder; the
+    // guard goes back to the root directory however this function is left.
+    struct DirGuard {
+        DeviceWrapperFatPartition *p;
+        ~DirGuard() { p->_dirFirstCluster = 0; }
+    } dirGuard{this};
+    _dirFirstCluster = 0;
 
-    qDebug() << "writeFile: writing" << leaf << "to directory cluster" << dirCluster;
-    getDirEntry(leaf, &entry, true, dirCluster);
+    const QStringList parts = filename.split("/", Qt::SkipEmptyParts);
+    if (parts.isEmpty())
+        throw std::runtime_error("Invalid file path");
+    for (int i = 0; i < parts.size() - 1; i++) {
+        struct dir_entry dirEntry;
+        if (!getDirEntry(parts[i], &dirEntry))
+            throw std::runtime_error(QString("Folder \"%1\" not found on the FAT partition").arg(parts[i]).toStdString());
+        if (!(dirEntry.DIR_Attr & ATTR_DIRECTORY))
+            throw std::runtime_error(QString("\"%1\" on the FAT partition is not a folder").arg(parts[i]).toStdString());
+        uint32_t dirCluster = dirEntry.DIR_FstClusLO;
+        if (_type == FAT32)
+            dirCluster |= (dirEntry.DIR_FstClusHI << 16);
+        if (dirCluster < 2)
+            throw std::runtime_error("Corrupt file system. Folder without a cluster");
+        _dirFirstCluster = dirCluster;
+    }
+    const QString leafName = parts.last();
+
+    qDebug() << "writeFile: writing file" << filename;
+    getDirEntry(leafName, &entry, true);
+    qDebug() << "writeFile: getDirEntry returned, entry name:" << QByteArray((char*)entry.DIR_Name, 11).toHex(':');
     firstCluster = entry.DIR_FstClusLO;
     if (_type == FAT32)
         firstCluster |= (entry.DIR_FstClusHI << 16);
@@ -1025,12 +1067,7 @@ void DeviceWrapperFatPartition::writeFile(const QString &filename, const QByteAr
         updateFSinfo(clustersToRemove, clusterToRemove);
 
         if (!clusterList.isEmpty())
-        {
-            if (_type == FAT16)
-                setFAT16(clusterList.last(), 0xFFFF);
-            else
-                setFAT32(clusterList.last(), 0xFFFFFFF);
-        }
+            markEndOfChain(clusterList.last());
     }
 
     //qDebug() << "First cluster:" << firstCluster << "Clusters:" << clusterList;
@@ -1314,7 +1351,7 @@ void DeviceWrapperFatPartition::writeDirEntryAtCurrentPos(struct dir_entry *dirE
     //qDebug() << "Write new entry" << QByteArray((char *) dirEntry->DIR_Name, 11);
     write((char *) dirEntry, sizeof(*dirEntry));
 
-    if (!_inFat16RootDir)
+    if (_dirIsClusterChain)
     {
         if ((pos()-_clusterOffset) % _bytesPerCluster == 0)
         {
@@ -1327,7 +1364,7 @@ void DeviceWrapperFatPartition::writeDirEntryAtCurrentPos(struct dir_entry *dirE
             }
 
             if (_currentDirClusters.contains(nextCluster))
-                throw DirectoryLoopError("Circular cluster references in FAT32 directory detected");
+                throw std::runtime_error("Circular cluster references in FAT directory detected");
             _currentDirClusters.append(nextCluster);
 
             _fat32_currentRootDirCluster = nextCluster;
@@ -1347,13 +1384,24 @@ void DeviceWrapperFatPartition::writeDirEntryAtCurrentPos(struct dir_entry *dirE
 
 void DeviceWrapperFatPartition::openDir()
 {
-    /* Seek to start of root directory */
-    if (_type == FAT12 || _type == FAT16)
+    /* Seek to the start of the current directory: the root, or the folder
+       writeFile() walked into. A folder is a chain of clusters on every FAT
+       type; the root directory is one only on FAT32, on FAT12/16 it is a
+       fixed area in front of the clusters. */
+    if (_dirFirstCluster == 0 && (_type == FAT12 || _type == FAT16))
     {
-        // Held to 64 bits: the constructor refused a root directory outside
-        // the partition, but the product itself wraps in uint32_t.
-        seek(qint64(quint64(_fat16_firstRootDirSector) * _bytesPerSector));
-        return;
+        _dirIsClusterChain = false;
+        seek(_fat16_firstRootDirSector * _bytesPerSector);
+    }
+    else
+    {
+        _dirIsClusterChain = true;
+        _fat32_currentRootDirCluster = _dirFirstCluster ? _dirFirstCluster : _fat32_firstRootDirCluster;
+        seekCluster(_fat32_currentRootDirCluster);
+        /* Keep track of directory clusters we seeked to, to be able
+           to detect circular references */
+        _currentDirClusters.clear();
+        _currentDirClusters.append(_fat32_currentRootDirCluster);
     }
 
     // On FAT16 a subdirectory is an ordinary cluster chain like any other,
@@ -1379,7 +1427,7 @@ bool DeviceWrapperFatPartition::readDir(struct dir_entry *result)
         return false;
     }
 
-    if (!_inFat16RootDir)
+    if (_dirIsClusterChain)
     {
         if ((pos()-_clusterOffset) % _bytesPerCluster == 0)
         {
@@ -1388,7 +1436,7 @@ bool DeviceWrapperFatPartition::readDir(struct dir_entry *result)
 
             if (isEndOfChain(nextCluster))
             {
-                qDebug() << "Reached end of directory cluster chain, but no end-of-directory marker found. Adding one in new cluster.";
+                qDebug() << "Reached end of FAT directory, but no end-of-directory marker found. Adding one in new cluster.";
                 nextCluster = allocateCluster(_fat32_currentRootDirCluster);
                 seekCluster(nextCluster);
                 QByteArray zeroes(_bytesPerCluster, 0);

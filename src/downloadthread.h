@@ -149,6 +149,29 @@ public:
     void setEveConfig(const QVariantMap &config);
 
     /*
+     * The destination is an image file to create, not a drive: nothing is
+     * unmounted, wiped or ejected, and the file is removed again if the
+     * write does not finish. The file name passed to the constructor must
+     * then have been made with QFile::encodeName().
+     */
+    void setDestinationIsFile(bool isFile);
+
+    /*
+     * For an image file: compress it with zstd when it is complete. The thread
+     * writes the plain image to the file name it was constructed with (a
+     * working file), compresses that to `finalPath` and removes the working
+     * file. Compressing afterwards is what allows the configuration to be
+     * written into the image first.
+     */
+    void setCompressedOutput(const QString &finalPath);
+
+    /*
+     * Call after the thread has finished: removes the image file if the write
+     * did not complete (failed or cancelled). Returns true if it removed one.
+     */
+    bool discardIncompleteImageFile();
+
+    /*
      * Debug options (set before starting the thread)
      */
     void setDebugDirectIO(bool enabled);
@@ -325,6 +348,8 @@ protected:
     QByteArray _fileGetContentsTrimmed(const QString &filename);
     bool _customizeImage();
     bool _applyEveConfig();
+    bool _openImageFile();
+    bool _compressImageFile();
     bool _createSecureBootFiles(class DeviceWrapperFatPartition *fat);
     /* Record what customisation wrote, so _verifyCustomisation() can check the
        media actually kept it. */
@@ -356,6 +381,10 @@ protected:
     qint64 _sectorsStart;
     QByteArray _url, _useragent, _buf, _filename, _lastError, _expectedHash, _config, _cmdline, _firstrun, _cloudinit, _cloudinitNetwork, _initFormat;
     QVariantMap _eveConfig;
+    bool _dstIsFile = false;
+    bool _imageFileComplete = false;
+    bool _imageFileDiscarded = false;
+    QString _compressTo;
     ImageOptions::AdvancedOptions _advancedOptions;
     /* What customisation wrote to the boot partition, keyed by filename. A
        digest rather than the contents, so recording boot.img costs 32 bytes

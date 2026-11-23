@@ -43,6 +43,7 @@
 #include <random>
 #include <QFile>
 #include <QFileInfo>
+#include <QDir>
 #include <QTextStream>
 #include <QProcess>
 #include <QRegularExpression>
@@ -67,6 +68,11 @@
 #include <QStringList>
 #include <QHostAddress>
 #include <QDateTime>
+#if QT_CONFIG(ssl)
+#include <QSslCertificate>
+#endif
+#include <stdexcept>
+#include "eveconfigurator.h"
 #include "curlfetcher.h"
 #include "rpibootthread.h"
 #include "fastbootflashthread.h"
@@ -755,6 +761,8 @@ void ImageWriter::setDst(const QString &device, quint64 deviceSize)
 {
     _dst = device;
     _devLen = deviceSize;
+    _dstIsFile = false;
+    _dstFileCompressed = false;
     _selectedDeviceValid = !device.isEmpty();
     _isRpibootDevice = false;  // Reset — setRpibootDevice() will re-set if needed
     _isFastbootDevice = false;  // Reset — setFastbootDevice() will re-set if needed
@@ -767,8 +775,90 @@ void ImageWriter::setDst(const QString &device, quint64 deviceSize)
     qDebug() << "Device selection changed to:" << device;
 }
 
-void ImageWriter::setRpibootDevice(const QString &deviceId,
-                                    const QString &storageTarget)
+bool ImageWriter::_dstCompressed() const
+{
+    return _dstIsFile && _dstFileCompressed;
+}
+
+// Where the write thread writes: the file itself, or for a compressed image a
+// working file next to it that is compressed at the end
+QString ImageWriter::_fileWritePath() const
+{
+    return _dstCompressed() ? _dst + QStringLiteral(".uncompressed") : _dst;
+}
+
+void ImageWriter::setDstFile(const QString &path, bool compressed)
+{
+    setDst(path, 0);
+    _dstIsFile = !path.isEmpty();
+    _dstFileCompressed = _dstIsFile && compressed;
+    qDebug() << "Destination is an image file:" << path << (compressed ? "(compressed)" : "");
+}
+
+QString ImageWriter::defaultSaveFolder() const
+{
+    QString home;
+#ifdef Q_OS_LINUX
+    // The app runs as root to write drives: suggest the folder of the person
+    // who started it, not root's
+    if (::geteuid() == 0) {
+        const char *uidText = ::getenv("PKEXEC_UID");
+        if (!uidText)
+            uidText = ::getenv("SUDO_UID");
+        if (uidText) {
+            const struct passwd *pw = ::getpwuid(static_cast<uid_t>(::strtoul(uidText, nullptr, 10)));
+            if (pw && pw->pw_dir)
+                home = QString::fromLocal8Bit(pw->pw_dir);
+        }
+    }
+#endif
+    if (!home.isEmpty()) {
+        const QString downloads = home + QStringLiteral("/Downloads");
+        return QFileInfo(downloads).isDir() ? downloads : home;
+    }
+    const QString downloads = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    return downloads.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::HomeLocation) : downloads;
+}
+
+QString ImageWriter::getNativeSaveFileName(const QString &title,
+                                           const QString &initialPath,
+                                           const QString &filter)
+{
+#ifndef CLI_ONLY_BUILD
+    if (!NativeFileDialog::areNativeDialogsAvailable()) {
+        return QString();
+    }
+    return NativeFileDialog::getSaveFileName(title, initialPath, filter, _mainWindow);
+#else
+    Q_UNUSED(title);
+    Q_UNUSED(initialPath);
+    Q_UNUSED(filter);
+    return QString();
+#endif
+}
+
+/*
+ * Tell the write thread what kind of destination it has. For an image file,
+ * also remove the file again if the write fails or is cancelled: a partial
+ * image file looks like a usable one.
+ */
+void ImageWriter::_setUpThreadDestination()
+{
+    if (!_thread)
+        return;
+    _thread->setDestinationIsFile(_dstIsFile);
+    if (_dstIsFile && _dstCompressed())
+        _thread->setCompressedOutput(_dst);
+    if (_dstIsFile) {
+        DownloadThread *thread = _thread;
+        connect(thread, &QThread::finished, this, [thread]() {
+            if (thread->discardIncompleteImageFile())
+                qDebug() << "Removed the incomplete image file";
+        });
+    }
+}
+
+void ImageWriter::setRpibootDevice(const QString &deviceId)
 {
     _rpibootDeviceId = deviceId;
     _rpibootStorageTarget = storageTarget;
@@ -1898,6 +1988,29 @@ void ImageWriter::startWrite()
         return;
     }
 
+    if (_dstIsFile && _extrLen)
+    {
+        // An existing file of that name is replaced, so its space counts as free
+        const QFileInfo target(_dst);
+        const QStorageInfo volume(target.absolutePath());
+        const qint64 available = volume.bytesAvailable() + (target.exists() ? target.size() : 0);
+        // A compressed image is written uncompressed first, then compressed:
+        // for a while both are there. Its final size is not known; an eighth
+        // of the image is more than EVE-OS images take.
+        const qint64 needed = static_cast<qint64>(_extrLen) + (_dstCompressed() ? static_cast<qint64>(_extrLen / 8) : 0);
+        if (volume.isValid() && volume.isReady() && available < needed)
+        {
+            emit error((_dstCompressed()
+                        ? tr("Not enough free space in '%1'.\n\n"
+                             "Saving a compressed image needs %2 while it is being made; %3 is free.")
+                        : tr("Not enough free space in '%1'.\n\n"
+                             "The image file needs %2; %3 is free."))
+                       .arg(QDir::toNativeSeparators(target.absolutePath()),
+                            formatSize(static_cast<quint64>(needed)), formatSize(static_cast<quint64>(available))));
+            return;
+        }
+    }
+
     if (_extrLen && !_multipleFilesInZip && _extrLen % 512 != 0)
     {
         qDebug() << "Image size" << _extrLen << "is not a multiple of 512 bytes. The last sector will be zero-padded.";
@@ -1905,7 +2018,7 @@ void ImageWriter::startWrite()
 
     // Start performance stats session early so cache lookup is captured
     // Use platform-specific write device path (e.g., rdisk on macOS for direct I/O)
-    QString writeDevicePath = PlatformQuirks::getWriteDevicePath(_dst);
+    QString writeDevicePath = (_dstIsFile ? _fileWritePath() : PlatformQuirks::getWriteDevicePath(_dst));
     _performanceStats->startSession(_osName.isEmpty() ? _src.fileName() : _osName, 
                                     _extrLen > 0 ? _extrLen : _downloadLen, 
                                     writeDevicePath);
@@ -2040,13 +2153,12 @@ void ImageWriter::startWrite()
     try {
         if (QUrl(urlstr).isLocalFile())
         {
-            _thread = createLocalFileThread(urlstr, writeDevicePath.toLatin1(), _expectedHash);
+            _thread = new LocalFileExtractThread(urlstr, (_dstIsFile ? QFile::encodeName(writeDevicePath) : writeDevicePath.toLatin1()), _expectedHash, this);
         }
         else
         {
-            _thread = createDownloadThread(urlstr, writeDevicePath.toLatin1(), _expectedHash);
-            const QByteArray endpoint = telemetryEndpoint();
-            if (_repo.toString() == OSLIST_URL && !endpoint.isEmpty())
+            _thread = new DownloadExtractThread(urlstr, (_dstIsFile ? QFile::encodeName(writeDevicePath) : writeDevicePath.toLatin1()), _expectedHash, this);
+            if (_repo.toString() == OSLIST_URL)
             {
                 DownloadStatsTelemetry *tele = new DownloadStatsTelemetry(urlstr, _parentCategory.toLatin1(), _osName.toLatin1(), isEmbeddedMode(), _currentLangcode, this, endpoint);
                 connect(tele, SIGNAL(finished()), tele, SLOT(deleteLater()));
@@ -2371,6 +2483,7 @@ void ImageWriter::startWrite()
     qDebug() << "startWrite: Passing to thread - initFormat:" << _initFormat << "cloudinit empty:" << _cloudinit.isEmpty() << "cloudinitNetwork empty:" << _cloudinitNetwork.isEmpty();
     _thread->setImageCustomisation(_config, _cmdline, _firstrun, _cloudinit, _cloudinitNetwork, _initFormat, _advancedOptions);
     _thread->setEveConfig(_eveConfig);
+    _setUpThreadDestination();
 
     // Pass debug options to the thread
     _thread->setDebugDirectIO(_debugDirectIO);
@@ -4732,6 +4845,48 @@ void ImageWriter::setEveConfig(const QVariantMap &config)
     _eveConfig = config;
 }
 
+QString ImageWriter::eveConfigError(const QVariantMap &config)
+{
+    return EveConfigurator::validate(config);
+}
+
+QVariantMap ImageWriter::certificateInfo(const QString &path)
+{
+    QVariantMap info;
+    info[QStringLiteral("ok")] = false;
+    if (path.trimmed().isEmpty())
+        return info;
+
+    QByteArray pem;
+    try {
+        pem = EveConfigurator::readCertificateAsPem(path, tr("certificate"));
+    } catch (const std::runtime_error &e) {
+        info[QStringLiteral("error")] = QString::fromStdString(e.what());
+        return info;
+    }
+    info[QStringLiteral("ok")] = true;
+
+    // Name and expiry are a courtesy: without a TLS back end in this build
+    // the list is empty and only the file name is shown.
+#if QT_CONFIG(ssl)
+    const QList<QSslCertificate> certs = QSslCertificate::fromData(pem, QSsl::Pem);
+    info[QStringLiteral("count")] = int(qMax<qsizetype>(1, certs.size()));
+    if (!certs.isEmpty()) {
+        const QSslCertificate &c = certs.first();
+        QString subject = c.subjectInfo(QSslCertificate::CommonName).join(QStringLiteral(", "));
+        if (subject.isEmpty())
+            subject = c.subjectInfo(QSslCertificate::Organization).join(QStringLiteral(", "));
+        info[QStringLiteral("subject")] = subject;
+        const QDateTime expiry = c.expiryDate();
+        if (expiry.isValid()) {
+            info[QStringLiteral("expires")] = QLocale().toString(expiry.date(), QLocale::LongFormat);
+            info[QStringLiteral("expired")] = expiry < QDateTime::currentDateTimeUtc();
+        }
+    }
+#endif
+    return info;
+}
+
 void ImageWriter::setImageCustomisation(const QByteArray &config, const QByteArray &cmdline, const QByteArray &firstrun, const QByteArray &cloudinit, const QByteArray &cloudinitNetwork, const ImageOptions::AdvancedOptions opts, const QByteArray &initFormat)
 {
     _config = config;
@@ -5601,9 +5756,9 @@ void ImageWriter::_continueStartWriteAfterCacheVerification(bool cacheIsValid)
 
         // Continue with the write operation (this is the code that was after cache verification)
         // Use platform-specific write device path (e.g., rdisk on macOS for direct I/O)
-        QString writeDevicePath = PlatformQuirks::getWriteDevicePath(_dst);
+        QString writeDevicePath = (_dstIsFile ? _fileWritePath() : PlatformQuirks::getWriteDevicePath(_dst));
         try {
-            _thread = createLocalFileThread(urlstr.toLatin1(), writeDevicePath.toLatin1(), _expectedHash);
+            _thread = new LocalFileExtractThread(urlstr.toLatin1(), (_dstIsFile ? QFile::encodeName(writeDevicePath) : writeDevicePath.toLatin1()), _expectedHash, this);
         } catch (const std::bad_alloc& e) {
             _handleMemoryAllocationFailure(e.what());
             return;
@@ -5615,11 +5770,10 @@ void ImageWriter::_continueStartWriteAfterCacheVerification(bool cacheIsValid)
     else
     {
         // Use platform-specific write device path (e.g., rdisk on macOS for direct I/O)
-        QString writeDevicePath = PlatformQuirks::getWriteDevicePath(_dst);
+        QString writeDevicePath = (_dstIsFile ? _fileWritePath() : PlatformQuirks::getWriteDevicePath(_dst));
         try {
-            _thread = createDownloadThread(urlstr.toLatin1(), writeDevicePath.toLatin1(), _expectedHash);
-            const QByteArray endpoint = telemetryEndpoint();
-            if (_repo.toString() == OSLIST_URL && !endpoint.isEmpty())
+            _thread = new DownloadExtractThread(urlstr.toLatin1(), (_dstIsFile ? QFile::encodeName(writeDevicePath) : writeDevicePath.toLatin1()), _expectedHash, this);
+            if (_repo.toString() == OSLIST_URL)
             {
                 DownloadStatsTelemetry *tele = new DownloadStatsTelemetry(urlstr.toLatin1(), _parentCategory.toLatin1(), _osName.toLatin1(), isEmbeddedMode(), _currentLangcode, this, endpoint);
                 connect(tele, SIGNAL(finished()), tele, SLOT(deleteLater()));
@@ -5937,6 +6091,7 @@ void ImageWriter::_continueStartWriteAfterCacheVerification(bool cacheIsValid)
     qDebug() << "_continueStartWrite: Passing to thread - initFormat:" << _initFormat << "cloudinit empty:" << _cloudinit.isEmpty() << "cloudinitNetwork empty:" << _cloudinitNetwork.isEmpty();
     _thread->setImageCustomisation(_config, _cmdline, _firstrun, _cloudinit, _cloudinitNetwork, _initFormat, _advancedOptions);
     _thread->setEveConfig(_eveConfig);
+    _setUpThreadDestination();
 
     // Pass debug options to the thread
     _thread->setDebugDirectIO(_debugDirectIO);
