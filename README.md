@@ -12,8 +12,8 @@ ZFlash downloads EVE-OS releases directly from GitHub, lets you configure device
 
 - **Live release browser** — paginates all EVE-OS releases from [lf-edge/eve GitHub releases](https://github.com/lf-edge/eve/releases), showing the newest patch release of each LTS line, newest line first (17.0.x, 16.0.x, 14.5.x, …)
 - **LTS filter** — shows only releases tagged `X.Y.Z-lts`, and of each LTS line (`X.Y`) only the newest patch; if that newest patch was published without images for an architecture (e.g. arm64) that an older patch of the same line still has, the older patch is listed too; use the _Use local image file_ tab for non-LTS builds
-- **Cascading selection** — choose a version to see the available hardware options. ZFlash selects the only valid value automatically and hides its dropdown.
-- **OnLogic FR201** — for arm64/kvm the Platform list also offers _OnLogic FR201_ and _OnLogic FR201 without eMMC_: the generic image with the FR201 boot configuration applied after writing
+- **Target processor** — choose **Intel / AMD** (`amd64`) or **ARM** (`arm64`) for the device that will run EVE-OS. Select **Not sure?** for help matching the processor specifications. ZFlash automatically selects and hides any field with only one available option.
+- **OnLogic FR201** — with ARM and KVM selected, **Device model** offers _OnLogic FR201_ and _OnLogic FR201 without eMMC_ for compatible releases. Both use the generic image with the FR201 boot configuration applied after writing.
 - **Multi-format support** — handles `.installer.raw`, `.installer.raw.zst` (zstd-compressed), `.installer.img` (gzip-compressed, used by older EVE ≤12.x releases), and `.installer.iso`; compressed formats are decompressed on the fly while writing; when a release offers both `.installer.raw` and `.installer.raw.zst`, the smaller `.raw.zst` download is used
 - **Drive size check** — a compressed image unpacks to much more than its download size (the EVE-OS 17.0 installer images are ~400 MB to download but 8 GiB on the drive, so they need a 16 GB USB stick). The real size is read from the first bytes of the file when you pick a release; drives that are too small are marked in the storage list and cannot be selected
 - **Device configuration** — optionally pre-configure the device before writing, in a **Simple** or an **Advanced** view (an installer ISO takes everything except the installation options):
@@ -26,7 +26,7 @@ ZFlash downloads EVE-OS releases directly from GitHub, lets you configure device
 - **5-step wizard** — Version → Storage → Configuration → Write → Done
 - **Settings** — Select the gear at the bottom left to change appearance, sound, automatic ejection and confirmation warnings. Select **Save** to keep your changes or **Cancel** to discard them.
 - **Appearance** — System follows your operating system’s light or dark setting by default. Preview Light, Dark, Solarized, Funky, Ocean or Deep Ocean in Settings.
-- **App icon** — Choose Classic, Classic Dark or one of the six palette icons independently of Appearance. Select **Save** to use it on future launches. The monitor button restores **Default**. The choice applies to the sidebar and the running app where supported. Finder, pinned shortcuts and desktop launchers can keep their installed artwork.
+- **App icon** — Choose Classic, Classic Dark or one of the six palette icons independently of Appearance. Select **Save** to use it on future launches. The monitor button restores **Default**. The choice applies to the sidebar and the running app where supported. On macOS, a pinned Dock icon also keeps your saved choice after you quit. Finder, Windows shortcuts and Linux launchers retain their installed artwork.
 - **Completion and warnings** — By default, ZFlash plays a sound on supported systems and ejects the drive when finished. Confirmation warnings start enabled in each session.
 
 ---
@@ -72,7 +72,7 @@ These screenshots use sample release and storage data.
 
 ## Usage
 
-1. **Version** — Select an EVE-OS version from the dropdown (loaded live from GitHub, newest first). Only LTS releases are shown (tags ending in `-lts`, e.g. `17.0.1-lts`), one entry per LTS line. Architecture, Hypervisor and Platform appear only when there are multiple choices. ZFlash selects single values automatically and shows the resulting filename and required drive size. For arm64 with the kvm hypervisor the Platform list also has _OnLogic FR201_ and _OnLogic FR201 without eMMC_ (see [OnLogic FR201](#onlogic-fr201-platform-list-arm64kvm)). Going back to this page later keeps what you chose. Or switch to the _Use local image file_ tab to pick a `.raw`, `.img`, `.raw.zst` or `.iso` file you already have (useful for non-LTS builds, and for an image you saved earlier).
+1. **Version** — Select an EVE-OS version from the dropdown (loaded live from GitHub, newest first). Only LTS releases are shown (tags ending in `-lts`, e.g. `17.0.1-lts`), one entry per LTS line. Choose the **Target processor**, **Hypervisor** and **Device model** when multiple choices are available. **Generic hardware** selects the generic image. ZFlash shows the resulting filename and required drive size. For [OnLogic FR201](#onlogic-fr201-platform-list-arm64kvm), choose **ARM** and **KVM**, then select the model that matches your hardware. Going back to this page later keeps what you chose. Or switch to the _Use local image file_ tab to pick a `.raw`, `.img`, `.raw.zst` or `.iso` file you already have (useful for non-LTS builds, and for an image you saved earlier).
 
 2. **Storage** — Select the target USB drive. Drives that are too small for the image, or read-only, are marked and cannot be selected. System drives are hidden unless you turn off _Exclude system drives_. Double-check the device name and size before continuing: everything on the drive will be erased.
 
@@ -200,7 +200,7 @@ ZFlash preserves an existing `grub.cfg` and replaces only the lines between its 
 
 ### OnLogic FR201 (Platform list, arm64/kvm)
 
-Choosing _OnLogic FR201_ as the platform downloads the generic arm64 image and, after writing, applies the [FR201 boot configuration](https://github.com/lf-edge/eve#fr201-boot-configuration) to `config.txt` on the EFI system partition: it disables the TPM overlay line and enables `include fr201.txt`. _OnLogic FR201 without eMMC_ also installs onto `sdb` (unless another install disk is set under Configuration → Advanced → Installation) and adds `rootdelay=10`. The two entries are offered for EVE-OS 14.5 and later with the kvm hypervisor, which is what EVE-OS supports on the FR201; they are not available for a local image file.
+Choosing _OnLogic FR201_ under **Device model** downloads the generic arm64 image and, after writing, applies the [FR201 boot configuration](https://github.com/lf-edge/eve#fr201-boot-configuration) to `config.txt` on the EFI system partition: it disables the TPM overlay line and enables `include fr201.txt`. _OnLogic FR201 without eMMC_ also installs onto `sdb` (unless another install disk is set under Configuration → Advanced → Installation) and adds `rootdelay=10`. The two entries are offered for EVE-OS 14.5 and later with the kvm hypervisor, which is what EVE-OS supports on the FR201; they are not available for a local image file.
 
 ---
 
@@ -234,7 +234,7 @@ src/
 
 ### Look and feel
 
-The wizard uses the ZEDEDA Services colours in `src/ThemeColors.js`. The colour roles in `src/Style.qml` include contrast adjustments for text and interactive states. Interface icons in `src/qmlcomponents/ImIcon.qml` take the theme colour. By default, the sidebar pairs the orange bolt tile with the ZFlash by ZEDEDA wordmark. The window icon follows the light or dark appearance on Windows and Linux, and macOS chooses the bundled Dock artwork. A saved app icon overrides the default while ZFlash is running.
+The wizard uses the ZEDEDA Services colours in `src/ThemeColors.js`. The colour roles in `src/Style.qml` include contrast adjustments for text and interactive states. Interface icons in `src/qmlcomponents/ImIcon.qml` take the theme colour. By default, the sidebar pairs the orange bolt tile with the ZFlash by ZEDEDA wordmark. The window icon follows the light or dark appearance on Windows and Linux, and macOS chooses the bundled Dock artwork. A saved app icon overrides the default while ZFlash is running. On macOS, the bundled Dock tile plug-in reads the same saved `appIcon` setting when ZFlash is closed. It only draws bundled artwork and leaves the signed app unchanged.
 
 ### Building for development
 

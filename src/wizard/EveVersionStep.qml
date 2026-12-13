@@ -33,7 +33,7 @@ WizardStepBase {
     nextButtonEnabled: {
         if (tabBar.currentIndex === 0) {
             return versionCombo.currentIndex >= 0
-                   && archCombo.currentIndex >= 0
+                   && root.selectedArch.length > 0
                    && hvCombo.currentIndex >= 0
                    && platformCombo.currentIndex >= 0
                    && !noAssetWarning.visible
@@ -86,8 +86,9 @@ WizardStepBase {
 
     // ── Cascading model arrays ─────────────────────────────────────────────
     property var archModel: []
+    property string selectedArch: ""
     property var hvModel: []
-    property var platformModel: []       // what the Platform list shows
+    property var platformModel: []       // what the Device model list shows
     // One entry per line of platformModel: { label, platform, hardware }.
     // Most lines are a platform of the release. The OnLogic FR201 lines are
     // the generic arm64 image plus a change to its boot files, which is made
@@ -119,14 +120,13 @@ WizardStepBase {
         root.archModel = v.length > 0 ? releaseFetcher.archesForVersion(v) : []
         // Preserve prior selection if still available
         var savedArch = root.wizardContainer.eveArch
-        var idx = root.archModel.indexOf(savedArch)
-        archCombo.currentIndex = (idx >= 0) ? idx : (root.archModel.length > 0 ? 0 : -1)
+        root.selectedArch = root.archModel.includes(savedArch) ? savedArch : (root.archModel[0] || "")
         root._refreshHvModel()
     }
 
     function _refreshHvModel() {
         var v = versionCombo.currentIndex >= 0 ? releaseFetcher.versions[versionCombo.currentIndex] : ""
-        var a = archCombo.currentIndex >= 0 ? root.archModel[archCombo.currentIndex] : ""
+        var a = root.selectedArch
         root.hvModel = (v.length > 0 && a.length > 0) ? releaseFetcher.hypervisorsFor(v, a) : []
         var savedHv = root.wizardContainer.eveHypervisor
         var idx = root.hvModel.indexOf(savedHv)
@@ -136,7 +136,7 @@ WizardStepBase {
 
     function _refreshPlatformModel() {
         var v = versionCombo.currentIndex >= 0 ? releaseFetcher.versions[versionCombo.currentIndex] : ""
-        var a = archCombo.currentIndex >= 0 ? root.archModel[archCombo.currentIndex] : ""
+        var a = root.selectedArch
         var h = hvCombo.currentIndex >= 0 ? root.hvModel[hvCombo.currentIndex] : ""
         // Read the earlier choice first: filling the list below can already
         // move the selection, which writes it back
@@ -177,13 +177,14 @@ WizardStepBase {
     // version, architecture and platform that had been chosen.
     function _scheduleSync() {
         Qt.callLater(root._syncWizardDownloadState)
+        Qt.callLater(root.rebuildFocusOrder)
     }
 
     function _syncWizardDownloadState() {
         if (root.wizardContainer.currentStep !== root.wizardContainer.stepEveVersion || tabBar.currentIndex !== 0)
             return
         var v = versionCombo.currentIndex >= 0 ? releaseFetcher.versions[versionCombo.currentIndex] : ""
-        var a = archCombo.currentIndex >= 0 ? root.archModel[archCombo.currentIndex] : ""
+        var a = root.selectedArch
         var h = hvCombo.currentIndex >= 0 ? root.hvModel[hvCombo.currentIndex] : ""
         // The lists describe the release's preferred image. If its ISO had
         // been chosen for saving, that choice ends here: pick the destination again.
@@ -265,7 +266,11 @@ WizardStepBase {
             // Tab selector pinned to top
             TabBar {
                 id: tabBar
-                onCurrentIndexChanged: if (currentIndex === 0) root._scheduleSync()
+                onCurrentIndexChanged: {
+                    tabPages.contentY = 0
+                    if (currentIndex === 0) root._scheduleSync()
+                    else Qt.callLater(root.rebuildFocusOrder)
+                }
                 Layout.fillWidth: true
                 spacing: Style.scaled(26)
                 // A hairline under the tabs; the selected tab draws its accent
@@ -280,20 +285,46 @@ WizardStepBase {
                     }
                 }
 
-                ImTabButton { text: qsTr("Releases"); iconName: "cloud" }
-                ImTabButton { text: qsTr("Local file"); iconName: "folder" }
+                ImTabButton { id: releaseTab; text: qsTr("Releases"); iconName: "cloud" }
+                ImTabButton { id: localTab; text: qsTr("Local file"); iconName: "folder" }
             }
 
             // Tab pages
-            StackLayout {
+            Flickable {
                 id: tabPages
-                currentIndex: tabBar.currentIndex
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                clip: true
+                contentWidth: width
+                contentHeight: tabBar.currentIndex === 0 ? releases.implicitHeight : local.implicitHeight
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ImScrollBar { policy: ScrollBar.AsNeeded }
+                readonly property real pageWidth: width - (contentHeight > height ? Style.scrollBarWidth + Style.spacingTiny : 0)
+                readonly property bool shortPage: height < Style.scaled(465)
+
+                // Keep keyboard navigation visible when the page needs to scroll.
+                Connections {
+                    target: root.Window.window
+                    function onActiveFocusItemChanged() {
+                        const item = target.activeFocusItem
+                        let parentItem = item
+                        while (parentItem && parentItem !== tabPages.contentItem)
+                            parentItem = parentItem.parent
+                        if (!parentItem) return
+                        const y = item.mapToItem(tabPages.contentItem, 0, 0).y
+                        if (y < tabPages.contentY)
+                            tabPages.contentY = y
+                        else if (y + item.height > tabPages.contentY + tabPages.height)
+                            tabPages.contentY = y + item.height - tabPages.height
+                    }
+                }
 
                 // ── Download pane ─────────────────────────────────────────
                 ColumnLayout {
-                    spacing: Style.spacingSmallPlus
+                    id: releases
+                    visible: tabBar.currentIndex === 0
+                    width: tabPages.pageWidth
+                    spacing: root.compact ? Style.spacingTiny : Style.spacingSmallPlus
 
                     Item { implicitHeight: Style.spacingXSmall }
 
@@ -319,7 +350,7 @@ WizardStepBase {
                     Rectangle {
                         id: releasePanel
                         Layout.fillWidth: true
-                        implicitHeight: root.compact ? Style.scaled(122) : Style.scaled(148)
+                        implicitHeight: Style.scaled(root.compact ? 100 : tabPages.shortPage ? 116 : 126)
                         color: Style.surface
                         border.color: Style.border
                         radius: Style.sectionBorderRadius
@@ -417,38 +448,33 @@ WizardStepBase {
                         }
                     }
 
+                    TargetProcessorPicker {
+                        id: processorPicker
+                        Layout.fillWidth: true
+                        Layout.topMargin: tabPages.shortPage ? Style.spacingXSmall : Style.spacingSmall
+                        imageWriter: root.imageWriter
+                        architectures: root.archModel
+                        selection: root.selectedArch
+                        compact: root.compact
+                        enabled: !releaseFetcher.loading
+                        onSelected: function(architecture) {
+                            if (architecture === root.selectedArch) return
+                            root.selectedArch = architecture
+                            root._refreshHvModel()
+                        }
+                    }
+
                     RowLayout {
                         id: selectors
                         Layout.fillWidth: true
-                        Layout.topMargin: root.compact ? Style.spacingXSmall : Style.spacingSmallPlus
-                        visible: archCombo.count > 1 || hvCombo.count > 1 || platformCombo.count > 1
-                        spacing: Style.spacingMedium
+                        Layout.topMargin: tabPages.shortPage ? Style.spacingXSmall : Style.spacingSmallPlus
+                        visible: hvCombo.count > 1 || platformCombo.count > 1
+                        spacing: Style.scaled(16)
 
                         component SelectorField: ColumnLayout {
                             Layout.fillWidth: true
                             Layout.preferredWidth: 100
                             spacing: Style.spacingTiny
-                        }
-
-                        SelectorField {
-                            visible: archCombo.count > 1
-                            WizardFormLabel {
-                                text: qsTr("Architecture")
-                                font.weight: Style.fontWeightMedium
-                                font.pointSize: 13 * Style.fontScale
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                            ImComboBox {
-                                id: archCombo
-                                implicitHeight: Style.scaled(45)
-                                fieldColor: Style.surface
-                                Layout.fillWidth: true
-                                model: root.archModel
-                                enabled: !releaseFetcher.loading && count > 0
-                                displayText: currentIndex >= 0 ? currentText : qsTr("—")
-                                Accessible.name: qsTr("Architecture")
-                                onCurrentIndexChanged: root._refreshHvModel()
-                            }
                         }
 
                         SelectorField {
@@ -474,9 +500,8 @@ WizardStepBase {
 
                         SelectorField {
                             visible: platformCombo.count > 1
-                            Layout.preferredWidth: 158
                             WizardFormLabel {
-                                text: qsTr("Platform")
+                                text: qsTr("Device model")
                                 font.weight: Style.fontWeightMedium
                                 font.pointSize: 13 * Style.fontScale
                                 verticalAlignment: Text.AlignVCenter
@@ -487,10 +512,10 @@ WizardStepBase {
                                 implicitHeight: Style.scaled(45)
                                 fieldColor: Style.surface
                                 Layout.fillWidth: true
-                                model: root.platformModel.map(p => p === "generic" ? qsTr("Generic") : p)
+                                model: root.platformModel.map(p => p === "generic" ? qsTr("Generic hardware") : p)
                                 enabled: !releaseFetcher.loading && count > 0
                                 displayText: currentIndex >= 0 ? currentText : qsTr("—")
-                                Accessible.name: qsTr("Platform")
+                                Accessible.name: qsTr("Device model")
                                 onCurrentIndexChanged: root._scheduleSync()
                             }
                         }
@@ -499,17 +524,17 @@ WizardStepBase {
                     RowLayout {
                         id: assetPreview
                         Layout.fillWidth: true
-                        Layout.topMargin: Style.spacingTiny
+                        Layout.topMargin: tabPages.shortPage ? 0 : Style.spacingTiny
                         spacing: Style.spacingTiny
                         visible: !releaseFetcher.loading
                                  && versionCombo.currentIndex >= 0
-                                 && archCombo.currentIndex >= 0
+                                 && root.selectedArch.length > 0
                                  && hvCombo.currentIndex >= 0
                                  && platformCombo.currentIndex >= 0
                                  && root.platformModel.length > 0
 
                         readonly property string v: visible ? (releaseFetcher.versions[versionCombo.currentIndex] || "") : ""
-                        readonly property string a: visible ? (root.archModel[archCombo.currentIndex] || "") : ""
+                        readonly property string a: root.selectedArch
                         readonly property string h: visible ? (root.hvModel[hvCombo.currentIndex] || "") : ""
                         readonly property var choice: visible ? root._choice() : null
                         readonly property string p: choice ? choice.platform : ""
@@ -542,9 +567,8 @@ WizardStepBase {
                             if (!assetPreview.choice) return ""
                             if (assetPreview.choice.hardware)
                                 return qsTr("ZFlash applies the %1 boot settings to the generic image.").arg(assetPreview.choice.label)
-                            if (root.archModel.includes("amd64") && root.archModel.includes("arm64"))
-                                return qsTr("Choose for the target device. Use amd64 for Intel or AMD PCs and arm64 for 64-bit ARM boards.")
-                            return platformCombo.count > 1 ? qsTr("Available platforms depend on the release and hypervisor.") : ""
+                            return root.archModel.length === 1 && platformCombo.count > 1
+                                   ? qsTr("Available device models depend on the release and hypervisor.") : ""
                         }
                     }
 
@@ -570,12 +594,13 @@ WizardStepBase {
                         visible: assetPreview.visible
                                  && releaseFetcher.isIsoAsset(assetPreview.v, assetPreview.a, assetPreview.h, assetPreview.p)
                     }
-
-                    Item { Layout.fillHeight: true }
                 } // Download pane
 
                 // ── Local image pane ──────────────────────────────────────
                 ColumnLayout {
+                    id: local
+                    visible: tabBar.currentIndex === 1
+                    width: tabPages.pageWidth
                     spacing: Style.spacingSmallPlus
 
                     Item { implicitHeight: Style.spacingXSmall }
@@ -615,21 +640,14 @@ WizardStepBase {
                             text: qsTr("RAW, IMG, RAW.ZST or ISO")
                         }
                         ImButton {
+                            id: chooseLocalFile
                             Layout.alignment: Qt.AlignHCenter
-                            Layout.preferredHeight: Style.scaled(44)
-                            font.capitalization: Font.MixedCase
-                            leftPadding: Style.spacingLarge
-                            rightPadding: Style.spacingLarge
-                            topInset: 0
-                            bottomInset: 0
                             text: localPathField.text.length ? qsTr("Choose a different file") : qsTr("Choose a file")
                             onClicked: localFilePicker.open()
                         }
                     }
-
-                    Item { Layout.fillHeight: true }
                 } // Local image pane
-            } // StackLayout
+            } // Flickable
         } // ColumnLayout (content root)
     ] // content:
 
@@ -650,6 +668,10 @@ WizardStepBase {
     }
 
     Component.onCompleted: {
+        registerFocusGroup("image", function() {
+            return [releaseTab, localTab, versionCombo].concat(processorPicker.focusItems(),
+                [hvCombo, platformCombo, localPathField, chooseLocalFile])
+        }, 1)
         // Releases loaded earlier are still listed when the step is opened
         // again: show the version that was chosen
         tabBar.currentIndex = root.wizardContainer.useLocalImage ? 1 : 0
@@ -668,7 +690,7 @@ WizardStepBase {
             root._syncWizardDownloadState()
         } else {
             root.wizardContainer.useLocalImage   = true
-            root._setHardware("")   // the hardware choice belongs to the Platform list
+            root._setHardware("")   // the hardware choice belongs to the Device model list
             root.wizardContainer.eveDownloadUrl  = ""
             root.wizardContainer.eveDownloadSize = 0
             root.wizardContainer.eveIsCompressedImage = false

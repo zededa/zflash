@@ -663,6 +663,14 @@ void ImageWriter::setDstFile(const QString &path, bool compressed)
     qDebug() << "Destination is an image file:" << path << (compressed ? "(compressed)" : "");
 }
 
+QVariantMap ImageWriter::saveFileInfo(const QString &path) const
+{
+    const QFileInfo file(path);
+    return {{QStringLiteral("name"), file.fileName()},
+            {QStringLiteral("folder"), QDir::toNativeSeparators(file.path())},
+            {QStringLiteral("exists"), file.exists()}};
+}
+
 QString ImageWriter::defaultSaveFolder() const
 {
     QString home;
@@ -2719,11 +2727,9 @@ void ImageWriter::setVerifyEnabled(bool verify)
 /* Relay events from download thread to QML */
 void ImageWriter::onSuccess()
 {
-    // Guard against a late success signal arriving after an error has
-    // already been reported (e.g. FastbootFlashThread falling through
-    // after a flash failure).
-    if (_writeState == WriteState::Failed || _writeState == WriteState::Cancelled ||
-        _writeState == WriteState::Cancelling) {
+    // Complete the session, notify the wizard and play the sound only once.
+    if (_writeState == WriteState::Succeeded || _writeState == WriteState::Failed ||
+        _writeState == WriteState::Cancelled || _writeState == WriteState::Cancelling) {
         qDebug() << "Ignoring late success signal — write already in state:" << _writeState;
         return;
     }
@@ -3643,6 +3649,10 @@ void ImageWriter::setSetting(const QString &key, const QVariant &value)
 {
     _settings.setValue(key, value);
     _settings.sync();
+#ifdef Q_OS_MACOS
+    if (key == QStringLiteral("appIcon"))
+        PlatformQuirks::notifyDockIconChanged();
+#endif
 }
 
 void ImageWriter::setForceSecureBootEnabled(bool enabled)

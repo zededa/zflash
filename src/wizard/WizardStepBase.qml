@@ -90,7 +90,7 @@ FocusScope {
         anchors.fill: parent
         anchors.leftMargin: root.pageMargin
         anchors.rightMargin: root.pageMargin
-        anchors.topMargin: root.pageMargin
+        anchors.topMargin: Math.max(root.pageMargin, root.SafeArea.margins.top)
         anchors.bottomMargin: compact ? Style.spacingSmallPlus : Style.scaled(19)
         spacing: root.compact ? Style.spacingSmallPlus : Style.scaled(19)
         
@@ -211,7 +211,6 @@ FocusScope {
                 accessibleDescription: root.skipButtonAccessibleDescription
                 Layout.minimumWidth: Style.buttonWidthSkip
                 Layout.maximumWidth: Style.buttonWidthSkip * 1.5  // Allow some growth but cap it
-                Layout.preferredHeight: Style.buttonHeightStandard
                 onClicked: root.skipClicked()
                 // Tab order among action buttons: next -> back -> skip -> wrap to first field
                 KeyNavigation.tab: root.initialFocusItem ? root.initialFocusItem : nextButton
@@ -222,7 +221,6 @@ FocusScope {
                 id: backButton
                 leftPadding: 0
                 rightPadding: Style.spacingTiny
-                font.capitalization: Font.MixedCase
                 background: Rectangle {
                     radius: Style.controlBorderRadius
                     color: backButton.hovered ? Style.surface : "transparent"
@@ -248,9 +246,8 @@ FocusScope {
                 visible: customButtonArea.children.length === 0 && root.showBackButton
                 enabled: root.backButtonEnabled
                 accessibleDescription: root.backButtonAccessibleDescription
-                Layout.minimumWidth: Style.buttonWidthMinimum
-                Layout.maximumWidth: Style.buttonWidthMinimum * 1.5  // Allow some growth but cap it
-                Layout.preferredHeight: Style.buttonHeightStandard
+                Layout.minimumWidth: Style.wizardButtonWidthMinimum
+                Layout.maximumWidth: Style.wizardButtonWidthMinimum * 1.5  // Allow some growth but cap it
                 onClicked: root.backClicked()
                 // After back, Tab goes to skip; Shift+Tab goes to next
                 KeyNavigation.tab: skipButton
@@ -264,19 +261,12 @@ FocusScope {
 
             ImButtonRed {
                 id: nextButton
-                topInset: 0
-                bottomInset: 0
-                leftPadding: Style.spacingLarge
-                rightPadding: Style.spacingLarge
-                font.capitalization: Font.MixedCase
-                font.weight: Style.fontWeightSemiBold
                 contentItem: RowLayout {
                     spacing: Style.spacingSmallPlus
                     Text {
                         text: nextButton.text
                         font: nextButton.font
-                        color: !nextButton.enabled ? Style.disabledText
-                             : nextButton.danger ? Style.err : Style.button2ForegroundColor
+                        color: nextButton.labelColor
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideRight
@@ -285,7 +275,7 @@ FocusScope {
                         visible: root.showForwardArrow
                         name: "arrow-right"
                         size: Style.scaled(18)
-                        color: nextButton.enabled ? Style.button2ForegroundColor : Style.disabledText
+                        color: nextButton.labelColor
                     }
                 }
                 text: root.nextButtonText
@@ -293,9 +283,8 @@ FocusScope {
                 enabled: root.nextButtonEnabled
                 danger: root.nextButtonDanger
                 accessibleDescription: root.nextButtonAccessibleDescription
-                Layout.minimumWidth: Style.buttonWidthMinimum
+                Layout.minimumWidth: Style.wizardButtonWidthMinimum
                 Layout.maximumWidth: Style.scaled(300)
-                Layout.preferredHeight: Style.scaled(44)
                 onClicked: root.nextClicked()
                 // After next, Tab goes to back; Shift+Tab goes to skip
                 KeyNavigation.tab: backButton

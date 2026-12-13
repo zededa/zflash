@@ -279,15 +279,11 @@ WizardStepBase {
             }
         }
 
-        // The other destination: an image file
         ImBanner {
             Layout.fillWidth: true
-            visible: root.wizardContainer.saveToFile || root.saveFileError.length > 0 || root.wizardContainer.destinationNotice.length > 0
+            visible: root.saveFileError.length > 0 || root.wizardContainer.destinationNotice.length > 0
             kind: root.saveFileError.length > 0 ? "err" : "info"
-            text: root.saveFileError.length > 0
-                  ? root.saveFileError
-                  : root.wizardContainer.saveToFile ? qsTr("Save to %1. An existing file will be replaced.").arg(root.wizardContainer.saveFilePath)
-                  : root.wizardContainer.destinationNotice
+            text: root.saveFileError || root.wizardContainer.destinationNotice
         }
 
         // What the image needs, so the size limits in the list make sense
@@ -312,31 +308,70 @@ WizardStepBase {
 
         ImButton {
             id: saveAsFileButton
+            readonly property var file: root.wizardContainer.saveFileInfo
             Layout.fillWidth: true
-            Layout.preferredHeight: Style.scaled(54)
-            topInset: 0
-            bottomInset: 0
+            Layout.minimumWidth: 0
+            Layout.preferredWidth: 0
+            Layout.preferredHeight: Math.max(Style.scaled(54), implicitHeight)
+            verticalPadding: file ? Style.spacingMedium : Style.spacingTiny
             leftPadding: Style.cardPadding
             rightPadding: Style.cardPadding
-            text: root.wizardContainer.saveToFile ? qsTr("Change file…") : qsTr("Save as a file")
+            text: file ? qsTr("Change file…") : qsTr("Save as a file")
             background: Rectangle {
                 radius: Style.controlBorderRadius
                 color: saveAsFileButton.hovered || saveAsFileButton.visualFocus ? Style.accentSoft : "transparent"
             }
             contentItem: RowLayout {
                 spacing: Style.spacingSmallPlus
-                ImIcon { name: "folder"; color: Style.accentText; size: Style.scaled(19) }
-                Text {
+                ImIcon {
+                    name: "folder"
+                    color: Style.accentText
+                    size: Style.scaled(saveAsFileButton.file ? 22 : 19)
+                }
+                ColumnLayout {
+                    visible: !!saveAsFileButton.file
                     Layout.fillWidth: true
-                    text: saveAsFileButton.text
+                    Layout.minimumWidth: 0
+                    spacing: Style.spacingXXSmall
+                    Text {
+                        Layout.fillWidth: true
+                        text: saveAsFileButton.file?.name ?? ""
+                        textFormat: Text.PlainText
+                        font.family: Style.fontFamily
+                        font.weight: Style.fontWeightSemiBold
+                        font.pointSize: Style.fontSizeSm
+                        color: Style.text
+                        elide: Text.ElideMiddle
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: saveAsFileButton.file?.folder ?? ""
+                        textFormat: Text.PlainText
+                        font.family: Style.fontFamily
+                        font.pointSize: Style.fontSizeDescription
+                        color: Style.muted
+                        elide: Text.ElideMiddle
+                    }
+                    FileReplacementWarning { visible: saveAsFileButton.file?.exists ?? false }
+                }
+                Text {
+                    Layout.fillWidth: !saveAsFileButton.file
+                    text: saveAsFileButton.file ? qsTr("Change…") : saveAsFileButton.text
                     font.family: Style.fontFamily
                     font.weight: Style.fontWeightSemiBold
                     font.pointSize: Style.fontSizeSm
-                    color: Style.text
+                    color: saveAsFileButton.file ? Style.accentText : Style.text
                 }
-                ImIcon { name: "chevron-down"; rotation: -90; color: Style.text; size: Style.scaled(16) }
+                ImIcon {
+                    visible: !saveAsFileButton.file
+                    name: "chevron-down"
+                    rotation: -90
+                    color: Style.text
+                    size: Style.scaled(16)
+                }
             }
-            accessibleDescription: qsTr("Save the image, with your configuration, as a file instead of writing it to a drive: to write it later, or for network installation.")
+            accessibleDescription: file ? root.wizardContainer.saveFilePath
+                : qsTr("Save the image, with your configuration, as a file instead of writing it to a drive: to write it later, or for network installation.")
             onClicked: {
                 // One format: straight to the file name. Several: ask which.
                 var formats = root.saveFormats()
@@ -470,7 +505,11 @@ WizardStepBase {
         w.selectedStorageDetail = ""
         w.destinationNotice = ""
         dstlist.currentIndex = -1
-        w.saveFilePath = path
+        // Picking the same name again can still change whether it exists.
+        if (w.saveFilePath === path)
+            w.refreshSaveFileInfo()
+        else
+            w.saveFilePath = path
         w.selectedStorageName = qsTr("File %1").arg(fileName)
     }
 
@@ -573,14 +612,10 @@ WizardStepBase {
             }
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: Style.spacingSmall
-            Item { Layout.fillWidth: true }
+        ImDialogActions {
             ImButton {
                 id: saveFormatCancel
                 text: CommonStrings.cancel
-                activeFocusOnTab: true
                 onClicked: saveFormatDialog.close()
             }
         }

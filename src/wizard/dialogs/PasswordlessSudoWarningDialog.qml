@@ -87,17 +87,11 @@ BaseDialog {
         activeFocusOnTab: root.imageWriter ? root.imageWriter.isScreenReaderActive() : false
     }
 
-    RowLayout {
-        id: buttonRow
-        Layout.fillWidth: true
-        spacing: Style.spacingMedium
-        Item { Layout.fillWidth: true }
-
+    ImDialogActions {
         ImButton {
             id: cancelButton
-            text: qsTr("CANCEL")
+            text: CommonStrings.cancel
             accessibleDescription: qsTr("Cancel and keep sudo requiring a password")
-            activeFocusOnTab: true
             onClicked: {
                 root.userAccepted = false
                 root.close()
@@ -106,9 +100,8 @@ BaseDialog {
 
         ImButtonRed {
             id: enableButton
-            text: qsTr("ENABLE")
+            text: qsTr("Enable")
             accessibleDescription: qsTr("Enable passwordless sudo for this user account")
-            activeFocusOnTab: true
             onClicked: {
                 root.userAccepted = true
                 root.close()

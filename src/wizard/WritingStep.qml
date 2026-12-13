@@ -18,8 +18,8 @@ WizardStepBase {
     required property ImageWriter imageWriter
     required property var wizardContainer
 
-    // Saving to an image file instead of writing a drive: nothing is erased
     readonly property bool saving: wizardContainer.saveToFile
+    readonly property bool replacing: wizardContainer.saveFileInfo?.exists ?? false
 
     title: root.isWriting || root.isComplete ? "" : qsTr("Review your choices")
     subtitle: root.isWriting || root.isComplete ? ""
@@ -29,9 +29,11 @@ WizardStepBase {
     showNextButton: !root.isVerifying && !root.isFinalising
     nextButtonText: root.isCancelling ? qsTr("Cancelling…")
                   : root.isWriting ? (root.saving ? qsTr("Cancel") : qsTr("Cancel write"))
+                  : root.replacing ? qsTr("Replace file")
                   : root.hasFailed ? qsTr("Try again")
                   : root.saving ? qsTr("Save file") : qsTr("Flash drive")
     nextButtonAccessibleDescription: root.isWriting ? qsTr("Stop the current write")
+        : root.replacing ? qsTr("Replace the existing image file")
         : root.saving ? qsTr("Save the image file")
         : qsTr("Write the image to the selected drive and erase its data")
     backButtonAccessibleDescription: qsTr("Return to configuration")
@@ -116,6 +118,7 @@ WizardStepBase {
         required property string value
         required property string iconName
         property string detail: ""
+        property bool showReplacementWarning: false
         property alias editButton: editButton
         signal editRequested()
         Layout.fillWidth: true
@@ -124,8 +127,8 @@ WizardStepBase {
         RowLayout {
             Layout.fillWidth: true
             Layout.minimumHeight: Style.scaled(94)
-            Layout.topMargin: Style.spacingXXSmall
-            Layout.bottomMargin: Style.spacingXXSmall
+            Layout.topMargin: row.showReplacementWarning ? Style.spacingSmallPlus : Style.spacingXXSmall
+            Layout.bottomMargin: Layout.topMargin
             spacing: Style.spacingSmallPlus
 
             Rectangle {
@@ -169,6 +172,7 @@ WizardStepBase {
                     font.pointSize: Style.fontSizeDescription
                     wrapMode: Text.Wrap
                 }
+                FileReplacementWarning { visible: row.showReplacementWarning }
             }
             ImButton {
                 id: editButton
@@ -235,8 +239,9 @@ WizardStepBase {
                     id: storageLabel
                     label: qsTr("Destination")
                     iconName: root.saving ? "folder" : "usb"
-                    value: root.destination
-                    detail: root.destinationDetail
+                    value: root.wizardContainer.saveFileInfo?.name ?? root.destination
+                    detail: root.wizardContainer.saveFileInfo?.folder ?? root.destinationDetail
+                    showReplacementWarning: root.replacing
                     onEditRequested: root.wizardContainer.jumpToStep(root.wizardContainer.stepStorageSelection)
                 }
                 ReviewRow {
@@ -253,11 +258,10 @@ WizardStepBase {
             // What happens next, before the write starts
             ImBanner {
                 Layout.fillWidth: true
-                kind: root.saving ? "info" : "err"
+                kind: "err"
                 textFormat: Text.PlainText
-                visible: !root.isWriting && !root.isComplete && !root.hasFailed
-                text: root.saving ? qsTr("Saving replaces an existing file at this location.")
-                                  : qsTr("Flashing will erase %1 (%2).").arg(root.destination).arg(root.destinationDetail)
+                visible: !root.saving && !root.isWriting && !root.isComplete && !root.hasFailed
+                text: qsTr("Flashing will erase %1 (%2).").arg(root.destination).arg(root.destinationDetail)
             }
 
             RowLayout {
@@ -657,25 +661,11 @@ WizardStepBase {
             activeFocusOnTab: confirmDialog.imageWriter ? confirmDialog.imageWriter.isScreenReaderActive() : false
         }
 
-        RowLayout {
-            id: confirmButtonRow
-            Layout.fillWidth: true
-            Layout.topMargin: Style.spacingSmall
-            spacing: Style.spacingMedium
-            Item { Layout.fillWidth: true }
-
+        ImDialogActions {
             ImButton {
                 id: cancelButton
                 text: CommonStrings.cancel
-                topInset: 0
-                bottomInset: 0
-                font.capitalization: Font.MixedCase
-                font.weight: Style.fontWeightSemiBold
-                leftPadding: Style.spacingMedium
-                rightPadding: Style.spacingMedium
-                Layout.preferredHeight: Style.scaled(44)
                 accessibleDescription: qsTr("Cancel and return to the write summary without erasing the storage device")
-                activeFocusOnTab: true
                 onClicked: confirmDialog.close()
             }
 
@@ -683,16 +673,8 @@ WizardStepBase {
                 id: acceptBtn
                 text: confirmDialog.allowAccept ? qsTr("Erase and flash") : qsTr("Erase and flash (%1)").arg(confirmDialog.countdown)
                 destructive: true
-                topInset: 0
-                bottomInset: 0
-                font.capitalization: Font.MixedCase
-                font.weight: Style.fontWeightSemiBold
-                leftPadding: Style.spacingMedium
-                rightPadding: Style.spacingMedium
-                Layout.preferredHeight: Style.scaled(44)
                 accessibleDescription: qsTr("Confirm erasure and begin writing the image to the storage device")
                 enabled: confirmDialog.allowAccept
-                activeFocusOnTab: true
                 onClicked: {
                     confirmDialog.close()
                     beginWriteDelay.start()
@@ -728,6 +710,16 @@ WizardStepBase {
         onTriggered: {
             if (wizardContainer.currentStep !== wizardContainer.stepWriting || !wizardContainer.checkReview())
                 return
+            // A file might have appeared since Review opened. Require an
+            // explicit Replace click before overwriting a newly occupied path.
+            if (root.saving) {
+                const wasReplacing = root.replacing
+                wizardContainer.refreshSaveFileInfo()
+                if (!wasReplacing && root.replacing) {
+                    reviewScroll.contentY = 0
+                    return
+                }
+            }
             imageWriter.resetWriteState()
             root.skipRequested = false
             reviewScroll.contentY = 0
@@ -781,11 +773,6 @@ WizardStepBase {
             if (root.isWriting) {
                 progressText.text = msg
             }
-        }
-
-        function onSuccess() {
-            progressText.text = qsTr("Write completed successfully!")
-            wizardContainer.nextStep()
         }
 
         function onError(msg) {

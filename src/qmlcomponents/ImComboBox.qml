@@ -200,15 +200,16 @@ ComboBox {
         y: root.height + Style.scaled(5)
         margins: Style.spacingTiny
         width: Math.max(root.width, root.minimumPopupWidth)
-        // Cap height to available space between the combo box bottom and window bottom
+        // Qt can flip the popup above a field near the footer. Allow enough
+        // height on either side so longer device lists remain easy to browse.
         height: {
             var ideal = Math.min(Style.scaled(300), Math.max(1, root.count) * root.itemHeight + padding * 2)
             var win = root.Window.window
             if (win) {
-                var globalY = root.mapToItem(null, 0, root.height).y
+                var globalY = root.mapToItem(null, 0, 0).y
                 var margin = Style.spacingTiny + Style.scaled(5)
-                var available = win.height - globalY - margin
-                return Math.max(root.itemHeight * 2, Math.min(ideal, available))
+                var available = Math.max(globalY, win.height - globalY - root.height) - margin
+                return Math.min(ideal, Math.max(root.itemHeight * 2, available))
             }
             return ideal
         }

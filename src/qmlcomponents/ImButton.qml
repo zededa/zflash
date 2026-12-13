@@ -12,7 +12,18 @@ Button {
     id: control
     font.family: Style.fontFamily
     font.pointSize: Style.fontSizeSm
-    font.weight: Style.fontWeightMedium
+    font.weight: Style.fontWeightSemiBold
+    font.capitalization: Font.MixedCase
+
+    // Keep the painted button as tall as its hit area, including with Material Dense.
+    topInset: 0
+    bottomInset: 0
+    leftPadding: Style.spacingLarge
+    rightPadding: Style.spacingLarge
+    verticalPadding: Style.spacingTiny
+    implicitHeight: Math.max(Style.actionButtonHeight, implicitContentHeight + topPadding + bottomPadding)
+    implicitWidth: Math.max(Style.buttonWidthMinimum, implicitContentWidth + leftPadding + rightPadding)
+
     // "danger" tints the label and border red (e.g. Cancel write)
     property bool danger: false
     
@@ -31,26 +42,28 @@ Button {
         return null;
     }
 
+    // The filled variant shares the same layout, focus handling and accessibility.
+    property color labelColor: !enabled ? Style.disabledText : danger ? Style.err : Style.buttonForegroundColor
+    property color fillColor: !enabled ? Style.surface
+                            : danger && (hovered || down) ? Style.errBg
+                            : hovered || down ? Style.buttonHoveredBackgroundColor : Style.buttonBackgroundColor
+    property color outlineColor: danger && enabled ? Style.errBorder : Style.buttonBorderColor
+    property color focusColor: Style.focusOutlineColor
+
     background: Rectangle {
-        color: !control.enabled ? Style.surface
-               : control.danger && (control.hovered || control.down) ? Style.errBg
-               : (control.hovered || control.down) ? Style.buttonHoveredBackgroundColor : Style.buttonBackgroundColor
+        color: control.fillColor
         radius: (control.imageWriter && control.imageWriter.isEmbeddedMode()) ? Style.buttonBorderRadiusEmbedded : Style.controlBorderRadius
-        border.color: control.visualFocus ? Style.focusOutlineColor
-                      : control.danger && control.enabled ? Style.errBorder : Style.popupBorderColor
+        border.color: control.visualFocus ? control.focusColor : control.outlineColor
         border.width: control.visualFocus ? Style.focusOutlineWidth : 1
-        opacity: control.enabled ? 1.0 : 0.6
+        opacity: control.enabled || control.highlighted ? 1.0 : 0.6
         antialiasing: true  // Smooth edges at non-integer scale factors
         clip: true  // Prevent content overflow at non-integer scale factors
     }
 
-    // Size to fit content, with minimum width for short labels
-    implicitWidth: Math.max(Style.buttonWidthMinimum, implicitContentWidth + leftPadding + rightPadding)
-    
     contentItem: Text {
         text: control.text
         font: control.font
-        color: !control.enabled ? Style.disabledText : control.danger ? Style.err : Style.buttonForegroundColor
+        color: control.labelColor
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight  // Truncate if layout constrains button below content width

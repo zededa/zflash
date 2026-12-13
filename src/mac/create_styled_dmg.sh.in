@@ -132,6 +132,10 @@ if [ -n "$SIGNING_IDENTITY" ] && [ "$SIGNING_IDENTITY" != "NONE" ] && [ "$SIGNIN
         }
     done
     
+    # Sign nested code before sealing the containing app.
+    codesign --force --verify --verbose --sign "$SIGNING_IDENTITY" --timestamp --options runtime \
+        "$DMG_APP_PATH/Contents/PlugIns/ZFlash.docktileplugin" || exit 1
+
     # Sign the main app bundle
     echo "Signing main app bundle: $DMG_APP_PATH"
     

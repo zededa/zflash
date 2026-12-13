@@ -19,7 +19,7 @@ BaseDialog {
     // Updates automatically when language/text changes
     implicitWidth: Math.max(
         Math.max(radioOfficial.naturalWidth, radioCustomFile.naturalWidth, radioCustomUri.naturalWidth),
-        cancelButton.implicitWidth + saveButton.implicitWidth + Style.spacingMedium * 2
+        buttonRow.implicitWidth
     ) + Style.cardPadding * 4  // Double padding: contentLayout + optionsLayout margins
 
     // imageWriter is inherited from BaseDialog
@@ -154,8 +154,6 @@ BaseDialog {
                     id: browseButton
                     text: CommonStrings.browse
                     accessibleDescription: qsTr("Select a custom repository JSON file from your computer")
-                    Layout.minimumWidth: 80
-                    activeFocusOnTab: true
                     onClicked: {
                         // Prefer native file dialog via Imager's wrapper, but only if available
                         if (imageWriter.nativeFileDialogAvailable()) {
@@ -196,26 +194,19 @@ BaseDialog {
     Rectangle {
         Layout.fillWidth: true
         // Ensure minimum width accommodates buttons
-        Layout.minimumWidth: cancelButton.implicitWidth + saveButton.implicitWidth + Style.spacingMedium * 2 + Style.cardPadding
+        Layout.minimumWidth: buttonRow.implicitWidth + Style.cardPadding
         Layout.preferredHeight: buttonRow.implicitHeight + Style.cardPadding
         color: Style.titleBackgroundColor
 
-        RowLayout {
+        ImDialogActions {
             id: buttonRow
             anchors.fill: parent
             anchors.margins: Style.cardPadding / 2
-            spacing: Style.spacingMedium
-
-            Item {
-                Layout.fillWidth: true
-            }
 
             ImButton {
                 id: cancelButton
                 text: CommonStrings.cancel
                 accessibleDescription: qsTr("Close the repository dialog without changing the content source")
-                Layout.minimumWidth: Style.buttonWidthMinimum
-                activeFocusOnTab: true
                 onClicked: {
                     popup.initialized = false
                     popup.close();
@@ -235,10 +226,6 @@ BaseDialog {
                 // TODO: only show or enable when settings changed
                 text: qsTr("Apply & Restart")
                 accessibleDescription: qsTr("Apply the new content repository and restart the wizard from the beginning")
-                Layout.minimumWidth: Style.buttonWidthMinimum
-                // Allow button to grow to fit text
-                implicitWidth: Math.max(Style.buttonWidthMinimum, implicitContentWidth + leftPadding + rightPadding)
-                activeFocusOnTab: true
                 onClicked: {
                     popup.applySettings();
                     popup.close();

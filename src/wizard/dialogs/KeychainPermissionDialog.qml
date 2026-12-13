@@ -85,18 +85,11 @@ BaseDialog {
         activeFocusOnTab: root.imageWriter ? root.imageWriter.isScreenReaderActive() : false
     }
 
-    RowLayout {
-        id: buttonRow
-        Layout.fillWidth: true
-        spacing: Style.spacingMedium
-        Item { Layout.fillWidth: true }
-
+    ImDialogActions {
         ImButton {
             id: noButton
             text: CommonStrings.no
             accessibleDescription: qsTr("Skip keychain access and manually enter the Wi-Fi password")
-            Layout.preferredWidth: 80
-            activeFocusOnTab: true
             onClicked: {
                 root.userAccepted = false
                 root.reject()
@@ -107,8 +100,6 @@ BaseDialog {
             id: yesButton
             text: CommonStrings.yes
             accessibleDescription: qsTr("Retrieve the Wi-Fi password from the system keychain using administrator authentication")
-            Layout.preferredWidth: 80
-            activeFocusOnTab: true
             onClicked: {
                 root.userAccepted = true
                 root.accept()

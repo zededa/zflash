@@ -162,24 +162,11 @@ BaseDialog {
         Layout.bottomMargin: Style.spacingSmall
     }
 
-    RowLayout {
-        Layout.fillWidth: true
-        Layout.topMargin: Style.spacingSmall
-        spacing: Style.spacingSmall
-
-        Item {
-            Layout.fillWidth: true
-        }
-
+    ImDialogActions {
         ImButton {
             id: cancelButton
             text: CommonStrings.cancel
             accessibleDescription: qsTr("Close the options dialog without saving any changes")
-            implicitWidth: Math.max(Style.scaled(82), implicitContentWidth + Style.spacingLarge * 2)
-            Layout.preferredHeight: Style.scaled(44)
-            topInset: 0
-            bottomInset: 0
-            activeFocusOnTab: true
             onClicked: {
                 popup.close();
             }
@@ -189,11 +176,6 @@ BaseDialog {
             id: saveButton
             text: qsTr("Save")
             accessibleDescription: qsTr("Save the selected options and apply them to ZFlash")
-            implicitWidth: Math.max(Style.scaled(82), implicitContentWidth + Style.spacingLarge * 2)
-            Layout.preferredHeight: Style.scaled(44)
-            topInset: 0
-            bottomInset: 0
-            activeFocusOnTab: true
             onClicked: {
                 popup.applySettings();
                 popup.close();
@@ -305,18 +287,11 @@ BaseDialog {
             activeFocusOnTab: popup.imageWriter ? popup.imageWriter.isScreenReaderActive() : false
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Style.spacingMedium
-            Item {
-                Layout.fillWidth: true
-            }
-
+        ImDialogActions {
             ImButton {
                 id: confirmCancelButton
                 text: CommonStrings.cancel
                 accessibleDescription: qsTr("Keep warnings enabled and return to the options dialog")
-                activeFocusOnTab: true
                 onClicked: confirmDisableWarnings.close()
             }
 
@@ -324,7 +299,6 @@ BaseDialog {
                 id: confirmDisableButton
                 text: qsTr("Disable warnings")
                 accessibleDescription: qsTr("Disable confirmation prompts before writing images, requiring only exact name entry for system drives")
-                activeFocusOnTab: true
                 onClicked: {
                     confirmDisableWarnings.confirmAccepted = true;
                     confirmDisableWarnings.close();

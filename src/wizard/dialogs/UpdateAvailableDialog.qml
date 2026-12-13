@@ -70,17 +70,11 @@ BaseDialog {
         activeFocusOnTab: root.imageWriter ? root.imageWriter.isScreenReaderActive() : false
     }
 
-    RowLayout {
-        Layout.fillWidth: true
-        Layout.topMargin: Style.spacingSmall
-        spacing: Style.spacingMedium
-        Item { Layout.fillWidth: true }
-
+    ImDialogActions {
         ImButton {
             id: noButton
             text: CommonStrings.no
             accessibleDescription: qsTr("Continue using the current version of ZFlash")
-            activeFocusOnTab: true
             onClicked: {
                 root.reject()
             }
@@ -89,11 +83,7 @@ BaseDialog {
         ImButtonRed {
             id: yesButton
             text: qsTr("Update")
-            // Make the primary action button wider to encourage clicking
-            Layout.minimumWidth: Style.buttonWidthMinimum * 1.5
-            implicitWidth: Style.buttonWidthMinimum * 1.5
             accessibleDescription: qsTr("Open the ZFlash releases page in your browser to download the latest version")
-            activeFocusOnTab: true
             onClicked: {
                 if (root.url && root.url.toString && root.url.toString().length > 0) {
                     if (root.imageWriter) {

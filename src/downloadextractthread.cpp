@@ -21,6 +21,7 @@
 #include <QTemporaryDir>
 #include <QDebug>
 #include <QElapsedTimer>
+#include <QUrl>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -245,17 +246,19 @@ size_t DownloadExtractThread::_writeData(const char *buf, size_t len)
 void DownloadExtractThread::_onDownloadSuccess()
 {
     _downloadComplete = true;
-    
+    if (!_ethreadStarted) {
+        _onDownloadError(tr("The downloaded image is empty."));
+        return;
+    }
+
     // Signal ring buffer that producer is done
     if (_ringBuffer) {
         _ringBuffer->producerDone();
     }
     
-    // Wait for extraction thread to finish processing all data
+    // Only the extractor knows whether writing and verification succeeded.
+    // It reports the outcome itself, including errors after the last download byte.
     _extractThread->wait();
-    
-    // Extraction thread already called _writeComplete(), so just emit success to signal thread completion
-    emit success();
 }
 
 void DownloadExtractThread::_onDownloadError(const QString &msg)
@@ -318,13 +321,19 @@ void DownloadExtractThread::extractImageRun()
     // Note: These options are hints - libarchive ignores unsupported ones
     _configureArchiveOptions(a);
     
-    archive_read_open(a, this, NULL, &DownloadExtractThread::_archive_read, &DownloadExtractThread::_archive_close);
-
     try
     {
+        _checkResult(archive_read_open(a, this, nullptr, &DownloadExtractThread::_archive_read,
+                                      &DownloadExtractThread::_archive_close), a);
         r = archive_read_next_header(a, &entry);
         _checkResult(r, a);
-        
+
+        // The raw fallback also accepts arbitrary bytes. Never verify a bad
+        // .zst response against itself and present it as a working installer.
+        if (QUrl::fromEncoded(_url).path().endsWith(QStringLiteral(".zst"), Qt::CaseInsensitive)
+            && archive_filter_code(a, 0) != ARCHIVE_FILTER_ZSTD)
+            throw runtime_error(tr("Expected a Zstandard image. Check the file and try again.").toStdString());
+
         // Log the compression filter(s) being used for diagnostics
         _logCompressionFilters(a);
         
@@ -444,6 +453,8 @@ void DownloadExtractThread::extractImageRun()
             }
         }
 
+        if (!_cancelled && _bytesDecompressed.load() == 0)
+            throw runtime_error(tr("The image is empty.").toStdString());
         _writeComplete();
     }
     catch (exception &e)

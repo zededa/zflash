@@ -663,6 +663,12 @@ int main(int argc, char *argv[])
         return -1;
 
     QObject *qmlwindow = engine.rootObjects().value(0);
+#ifdef Q_OS_MACOS
+    if (auto *window = qobject_cast<QQuickWindow *>(qmlwindow);
+        window && window->flags().testFlag(Qt::ExpandedClientAreaHint) && QGuiApplication::platformName() == "cocoa") {
+        PlatformQuirks::hideWindowTitle(reinterpret_cast<void *>(window->winId()));
+    }
+#endif
     qmlwindow->connect(&imageWriter, SIGNAL(error(QVariant)), qmlwindow, SLOT(onError(QVariant)));
     // osListPrepared is handled by wizard OSSelection instead of main window
     qmlwindow->connect(&imageWriter, SIGNAL(networkInfo(QVariant)), qmlwindow, SLOT(onNetworkInfo(QVariant)));

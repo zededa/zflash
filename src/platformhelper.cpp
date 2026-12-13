@@ -12,7 +12,44 @@
 
 #ifdef Q_OS_MACOS
 #include <QPainter>
+#elif defined(Q_OS_LINUX)
+#include <QProcess>
+#include <QStandardPaths>
 #endif
+#endif
+
+PlatformHelper::PlatformHelper(QObject *parent) : QObject(parent)
+{
+#if defined(Q_OS_LINUX) && !defined(CLI_ONLY_BUILD)
+    // Resolve the Linux desktop preference in advance. A completed write
+    // should never have to wait for an external settings service.
+    if (qEnvironmentVariableIsSet("KDE_FULL_SESSION")) {
+        const auto path = QStandardPaths::locate(QStandardPaths::GenericConfigLocation, "kdeglobals");
+        if (!path.isEmpty())
+            _reduceMotion = QSettings(path, QSettings::IniFormat).value("KDE/AnimationDurationFactor", 1).toDouble() == 0;
+    } else {
+        auto *settings = new QProcess(this);
+        connect(settings, &QProcess::finished, this, [this, settings] {
+            _reduceMotion = settings->readAllStandardOutput().trimmed() == "false";
+            settings->deleteLater();
+        });
+        connect(settings, &QProcess::errorOccurred, settings, &QObject::deleteLater);
+        settings->start("gsettings", {"get", "org.gnome.desktop.interface", "enable-animations"});
+    }
+#endif
+}
+
+#ifndef CLI_ONLY_BUILD
+bool PlatformHelper::prefersReducedMotion() const
+{
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    return PlatformQuirks::prefersReducedMotion();
+#elif defined(Q_OS_LINUX)
+    return _reduceMotion;
+#else
+    return false;
+#endif
+}
 
 void PlatformHelper::setAppIcon(const QUrl &source) const
 {

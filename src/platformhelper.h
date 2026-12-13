@@ -28,10 +28,11 @@ class PlatformHelper : public QObject
 #endif
 
 public:
-    explicit PlatformHelper(QObject *parent = nullptr) : QObject(parent) {}
+    explicit PlatformHelper(QObject *parent = nullptr);
 
 #ifndef CLI_ONLY_BUILD
     Q_INVOKABLE void setAppIcon(const QUrl &source) const;
+    Q_INVOKABLE bool prefersReducedMotion() const;
 #endif
     
     /**
@@ -77,6 +78,11 @@ public:
 
     Q_PROPERTY(qreal fontDpiCorrection READ fontDpiCorrection CONSTANT)
     qreal fontDpiCorrection() const;
+
+#if defined(Q_OS_LINUX) && !defined(CLI_ONLY_BUILD)
+private:
+    bool _reduceMotion = false;
+#endif
 };
 
 #endif // PLATFORMHELPER_H

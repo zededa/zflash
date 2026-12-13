@@ -11,6 +11,7 @@
  */
 
 #include "../platformquirks.h"
+#import "DockIcon.h"
 #include <cstdlib>
 #include <cstdio>
 #include <pthread.h>
@@ -313,6 +314,16 @@ void stopNetworkMonitoring() {
     pthread_mutex_unlock(&g_networkCallbackMutex);
 }
 
+void hideWindowTitle(void* windowHandle) {
+    NSView *view = (__bridge NSView *)windowHandle;
+    view.window.titleVisibility = NSWindowTitleHidden;
+}
+
+void notifyDockIconChanged() {
+    [NSDistributedNotificationCenter.defaultCenter postNotificationName:ZFlashDockIconChanged
+                                                                object:nil];
+}
+
 void bringWindowToForeground(void* windowHandle) {
     @autoreleasepool {
         // Activate the application and bring it to foreground
@@ -440,6 +451,11 @@ DiskResult ejectDisk(const QString& device) {
     
     // Use the combined unmount+eject callback
     return runDiskOperation(bsdNameBytes.constData(), ejectUnmountCallback);
+}
+
+bool prefersReducedMotion()
+{
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
 
 qreal detectTextScaleFactor()

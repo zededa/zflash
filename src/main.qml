@@ -22,6 +22,11 @@ ApplicationWindow {
 
     required property ImageWriter imageWriter
 
+    // Extend both panes under the native Mac window buttons.
+    readonly property bool unifiedTitleBar: Qt.platform.pluginName === "cocoa" && !imageWriter.isEmbeddedMode()
+    flags: unifiedTitleBar ? Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint : Qt.Window
+    topPadding: unifiedTitleBar ? 0 : SafeArea.margins.top
+
     // Whether to show the landing Language Selection step (set from C++)
     property bool showLanguageSelection: false
     // Wizard manages drive list and selection state
@@ -151,6 +156,23 @@ ApplicationWindow {
         }
     }
 
+    // The transparent title area belongs to Qt. Let macOS handle window movement.
+    Item {
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: window.unifiedTitleBar ? window.SafeArea.margins.top : 0
+        visible: height > 0 && window.visibility !== Window.FullScreen
+
+        DragHandler {
+            target: null
+            onActiveChanged: if (active) window.startSystemMove()
+        }
+        TapHandler {
+            onDoubleTapped: window.visibility === Window.Maximized ? window.showNormal() : window.showMaximized()
+        }
+    }
+
     // Modern error dialog (replaces legacy MsgPopup for error/info cases)
     BaseDialog {
         id: errorDialog
@@ -212,17 +234,11 @@ ApplicationWindow {
             activeFocusOnTab: errorDialog.imageWriter ? errorDialog.imageWriter.isScreenReaderActive() : false
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Style.spacingMedium
-            Item {
-                Layout.fillWidth: true
-            }
-            ImButton {
+        ImDialogActions {
+            ImButtonRed {
                 id: errorContinueButton
                 text: CommonStrings.continueText
                 accessibleDescription: qsTr("Close the error dialog and continue")
-                activeFocusOnTab: true
                 onClicked: errorDialog.close()
             }
         }
@@ -288,17 +304,11 @@ ApplicationWindow {
             activeFocusOnTab: storageRemovedDialog.imageWriter ? storageRemovedDialog.imageWriter.isScreenReaderActive() : false
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Style.spacingMedium
-            Item {
-                Layout.fillWidth: true
-            }
+        ImDialogActions {
             ImButtonRed {
                 id: storageOkButton
                 text: qsTr("OK")
                 accessibleDescription: qsTr("Close the storage removed notification and return to storage selection")
-                activeFocusOnTab: true
                 onClicked: storageRemovedDialog.close()
             }
         }
@@ -361,25 +371,18 @@ ApplicationWindow {
             activeFocusOnTab: quitDialog.imageWriter ? quitDialog.imageWriter.isScreenReaderActive() : false
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Style.spacingMedium
-            Item {
-                Layout.fillWidth: true
-            }
-
+        ImDialogActions {
             ImButton {
                 id: quitNoButton
                 text: CommonStrings.no
                 accessibleDescription: qsTr("Return to ZFlash and continue the current operation")
-                activeFocusOnTab: true
                 onClicked: quitDialog.close()
             }
             ImButtonRed {
                 id: quitYesButton
+                destructive: true
                 text: CommonStrings.yes
                 accessibleDescription: qsTr("Force quit ZFlash and cancel the current write operation")
-                activeFocusOnTab: true
                 onClicked: {
                     window.forceQuit = true;
                     Qt.quit();
@@ -479,24 +482,13 @@ ApplicationWindow {
             activeFocusOnTab: permissionWarningDialog.imageWriter ? permissionWarningDialog.imageWriter.isScreenReaderActive() : false
         }
         
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Style.spacingMedium
-            Item {
-                Layout.fillWidth: true
-            }
-            
-            // Install Authorization button - only visible for elevatable bundles (e.g., AppImage)
+        ImDialogActions {
+            // Install Authorization is only available for elevatable bundles.
             ImButton {
                 id: installAuthButton
                 text: qsTr("Install Authorization")
                 accessibleDescription: qsTr("Install system authorization to allow ZFlash to run with elevated privileges")
-                activeFocusOnTab: true
                 visible: permissionWarningDialog.imageWriter && permissionWarningDialog.imageWriter.isElevatableBundle()
-                // Make button wide enough to fit the text, with sensible bounds
-                Layout.minimumWidth: Style.buttonWidthMinimum
-                Layout.maximumWidth: Style.buttonWidthMinimum * 2  // Cap at 2x to handle long translations
-                implicitWidth: Math.max(Style.buttonWidthMinimum, implicitContentWidth + leftPadding + rightPadding)
                 onClicked: {
                     if (permissionWarningDialog.imageWriter.installElevationPolicy()) {
                         // Policy installed successfully - restart with elevated privileges
@@ -509,7 +501,6 @@ ApplicationWindow {
                 id: exitButton
                 text: qsTr("Exit")
                 accessibleDescription: qsTr("Exit ZFlash - you must restart with elevated privileges to write images")
-                activeFocusOnTab: true
                 onClicked: Qt.quit()
             }
         }
