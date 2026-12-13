@@ -2,12 +2,14 @@
  * SPDX-License-Identifier: Apache-2.0
  * Copyright (C) 2020 Raspberry Pi Ltd
  */
+pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Controls.Material
+import QtQuick.Effects
 import "qmlcomponents"
 import "wizard"
 import "wizard/dialogs"
@@ -114,6 +116,27 @@ ApplicationWindow {
         id: wizardBackground
         anchors.fill: parent
         color: Style.mainBackgroundColor
+
+        // Follow the scrim's fade. A nested confirmation keeps the same
+        // background blur without capturing or blurring the dialogs themselves.
+        readonly property real modalOpacity: {
+            const overlay = Overlay.overlay
+            if (!overlay) return 0
+            let opacity = 0
+            for (const item of overlay.children) {
+                if (item instanceof ImModalScrim)
+                    opacity = Math.max(opacity, item.opacity)
+            }
+            return opacity
+        }
+        layer.enabled: modalOpacity > 0 && GraphicsInfo.api !== GraphicsInfo.Software
+        layer.effect: MultiEffect {
+            autoPaddingEnabled: false
+            blurEnabled: true
+            // Qt's blur kernel approximates the Services backdrop-blur-sm.
+            blurMax: 32
+            blur: wizardBackground.modalOpacity
+        }
 
         WizardContainer {
             id: wizardContainer

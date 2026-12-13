@@ -51,15 +51,7 @@ Dialog {
     // Allow child dialogs to provide custom content
     default property alias contentData: contentLayout.data
     
-    // Custom modal overlay background
-    Overlay.modal: Rectangle {
-        color: Style.scrim
-        Behavior on opacity {
-            NumberAnimation {
-                duration: 150
-            }
-        }
-    }
+    Overlay.modal: ImModalScrim {}
     
     // Remove standard dialog buttons since we have custom ones
     standardButtons: Dialog.NoButton
