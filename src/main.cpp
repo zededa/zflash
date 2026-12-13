@@ -26,7 +26,6 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
-#include <QIcon>
 #include "imagewriter.h"
 #include "settings_permissions.h"
 #include "nativefiledialog.h"
@@ -310,10 +309,10 @@ int main(int argc, char *argv[])
             g_logFile = PlatformQuirks::openLogFile(logPath);
             if (g_logFile) {
 #ifdef Q_OS_UNIX
-                fprintf(g_logFile, "\n=== EVE Imager started (PID %d, EUID %d) ===\n",
+                fprintf(g_logFile, "\n=== ZFlash started (PID %d, EUID %d) ===\n",
                         getpid(), geteuid());
 #else
-                fprintf(g_logFile, "\n=== EVE Imager started ===\n");
+                fprintf(g_logFile, "\n=== ZFlash started ===\n");
 #endif
                 fflush(g_logFile);
                 qInstallMessageHandler(fileLogHandler);
@@ -470,59 +469,8 @@ int main(int argc, char *argv[])
     app.setOrganizationName("Zededa");
     app.setOrganizationDomain("zededa.com");
     app.setApplicationName("ZFlash");
+    app.setApplicationDisplayName("ZFlash");
     app.setApplicationVersion(ImageWriter::staticVersion());
-    {
-        const auto source = PlatformQuirks::windowIconSource();
-        QIcon icon(source.fallbackFile);
-        if (!source.themeName.isEmpty())
-            icon = QIcon::fromTheme(source.themeName, icon);
-        if (!icon.isNull())
-            app.setWindowIcon(icon);
-    }
-
-    // Before anything reads or writes a setting. The file holds the crypt
-    // hash of the Pi's account password, the Wi-Fi passphrase, and in
-    // organisation mode a Connect API key -- and QSettings would create it
-    // world-readable. Narrows an existing one too, which is what carries the
-    // fix onto an installation that already has the file.
-    {
-        const QString settingsFile = QSettings().fileName();
-        const rpi_imager::SettingsPermissions perms =
-            rpi_imager::secureSettingsFile(settingsFile);
-        if (perms.registry) {
-            // Windows: a registry key, already readable only by its account.
-        } else if (perms.foreignOwner) {
-            // Left readable on purpose: it is not ours to narrow, and
-            // narrowing it would be worse than leaving it -- see
-            // secureSettingsFile.
-            qWarning() << "The settings file" << settingsFile
-                       << "belongs to another account and is left as it is;"
-                       << "run Imager once with the privileges that created it"
-                       << "to have it handed back";
-        } else if (!perms.secured) {
-            qWarning() << "Could not restrict permissions on the settings file"
-                       << settingsFile
-                       << "-- it may be readable by other accounts on this machine";
-        } else if (perms.reowned) {
-            qDebug() << "Handed the settings file back to the invoking user";
-        } else if (perms.tightened) {
-            qDebug() << "Restricted permissions on the existing settings file";
-        }
-
-        // Elevated, QSettings saves as root into wherever the directory
-        // resolves. Somewhere the user doesn't own is a planted link.
-        int uid = -1;
-        int gid = -1;
-        const QFileInfo directory(QFileInfo(settingsFile).absolutePath());
-        if (PlatformQuirks::invokingUser(&uid, &gid) &&
-            QFileInfo(directory.canonicalFilePath()).ownerId() != static_cast<uint>(uid)) {
-            static QTemporaryDir sessionOnly;
-            QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, sessionOnly.path());
-            QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, sessionOnly.path());
-            qWarning() << "The settings directory" << directory.filePath()
-                       << "does not belong to the invoking user; settings will not be saved";
-        }
-    }
 
     // Log text scaling factor for debugging (all modes)
     qDebug() << "Text scale factor:" << PlatformQuirks::detectTextScaleFactor();
@@ -633,9 +581,8 @@ int main(int argc, char *argv[])
     int cliRefreshJitter = -1;
 
     QCommandLineParser parser;
-    parser.setApplicationDescription("EVE Imager GUI");
+    parser.setApplicationDescription("ZFlash GUI");
     parser.addHelpOption();
-    parser.addVersionOption();
     parser.addOptions({
         {"cli", "Run in command-line mode (use --cli --help for CLI options)"},
         {"repo", "Custom OS list repository URL or local file", "url-or-file", ""},
@@ -671,7 +618,8 @@ int main(int argc, char *argv[])
     // Accept rpi-imager:// callback URLs as positional argument (used by callback relay on Windows)
     // Note: This is NOT for passing image files - use --cli mode for that
     parser.addPositionalArgument("callback-url", "rpi-imager:// callback URL (internal use)", "[callback-url]");
-    parser.process(app);
+    if (!Cli::processArguments(parser))
+        return 0;
 
     // Privileged helper end-to-end diagnostic. When invoked, we run the
     // diagnostic in the foreground (no QML / GUI), print results, and
@@ -917,7 +865,7 @@ int main(int argc, char *argv[])
     if (customQm.isEmpty())
     {
 #ifdef Q_OS_DARWIN
-        // EVE Imager: always use English regardless of macOS system language.
+        // ZFlash: always use English regardless of macOS system language.
         // The app ships no locale-specific translations, so following the system
         // locale only causes Qt's own Dutch/German/etc. strings to appear mixed
         // with the English UI strings.
@@ -1015,13 +963,7 @@ int main(int argc, char *argv[])
         return -1;
 
     QObject *qmlwindow = engine.rootObjects().value(0);
-    qmlwindow->connect(&imageWriter, SIGNAL(downloadProgress(QVariant,QVariant)), qmlwindow, SLOT(onDownloadProgress(QVariant,QVariant)));
-    qmlwindow->connect(&imageWriter, SIGNAL(writeProgress(QVariant,QVariant)), qmlwindow, SLOT(onWriteProgress(QVariant,QVariant)));
-    qmlwindow->connect(&imageWriter, SIGNAL(verifyProgress(QVariant,QVariant)), qmlwindow, SLOT(onVerifyProgress(QVariant,QVariant)));
-    qmlwindow->connect(&imageWriter, SIGNAL(preparationStatusUpdate(QVariant)), qmlwindow, SLOT(onPreparationStatusUpdate(QVariant)));
     qmlwindow->connect(&imageWriter, SIGNAL(error(QVariant)), qmlwindow, SLOT(onError(QVariant)));
-    qmlwindow->connect(&imageWriter, SIGNAL(finalizing()), qmlwindow, SLOT(onFinalizing()));
-    qmlwindow->connect(&imageWriter, SIGNAL(cancelled()), qmlwindow, SLOT(onCancelled()));
     // osListPrepared is handled by wizard OSSelection instead of main window
     qmlwindow->connect(&imageWriter, SIGNAL(networkInfo(QVariant)), qmlwindow, SLOT(onNetworkInfo(QVariant)));
     qmlwindow->connect(&imageWriter, SIGNAL(selectedDeviceRemoved()), qmlwindow, SLOT(onSelectedDeviceRemoved()));
@@ -1099,7 +1041,7 @@ int main(int argc, char *argv[])
     if (hasPermissionIssue)
     {
         // Common message parts to reduce translation effort
-        QString header = QObject::tr("EVE Imager requires elevated privileges to write to storage devices.");
+        QString header = QObject::tr("ZFlash requires elevated privileges to write to storage devices.");
         QString footer = QObject::tr("Without this, you will encounter permission errors when writing images.");
         QString statusAndAction = {};
 

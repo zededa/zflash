@@ -18,6 +18,8 @@
   <string>6.0</string>
   <key>CFBundleLongVersionString</key>
   <string>@MACOSX_BUNDLE_LONG_VERSION_STRING@</string>
+  <key>CFBundleDisplayName</key>
+  <string>@MACOSX_BUNDLE_BUNDLE_NAME@</string>
   <key>CFBundleName</key>
   <string>@MACOSX_BUNDLE_BUNDLE_NAME@</string>
   <key>CFBundlePackageType</key>
@@ -44,7 +46,7 @@
   <array>
     <dict>
       <key>CFBundleURLName</key>
-      <string>EVE-Imager URL</string>
+      <string>ZFlash URL</string>
       <key>CFBundleURLSchemes</key>
       <array>
         <string>eve-imager</string>

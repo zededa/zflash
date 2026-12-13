@@ -66,8 +66,8 @@ BaseDialog {
     FocusableText {
         id: descriptionText
         text: root.version.length > 0
-            ? qsTr("Imager version %1 is available. Would you like to visit the website to download it?").arg(root.version)
-            : qsTr("There is a newer version of Imager available. Would you like to visit the website to download it?")
+            ? qsTr("ZFlash version %1 is available. Would you like to visit the website to download it?").arg(root.version)
+            : qsTr("There is a newer version of ZFlash available. Would you like to visit the website to download it?")
         wrapMode: Text.WordWrap
         font.pointSize: Style.fontSizeDescription
         font.family: Style.fontFamily
@@ -85,7 +85,7 @@ BaseDialog {
             id: noButton
             objectName: "updateNoButton"
             text: CommonStrings.no
-            accessibleDescription: qsTr("Continue using the current version of EVE Imager")
+            accessibleDescription: qsTr("Continue using the current version of ZFlash")
             activeFocusOnTab: true
             onClicked: {
                 root.reject()
@@ -99,7 +99,7 @@ BaseDialog {
             // Make the primary action button wider to encourage clicking
             Layout.minimumWidth: Style.buttonWidthMinimum * 1.5
             implicitWidth: Style.buttonWidthMinimum * 1.5
-            accessibleDescription: qsTr("Open the EVE Imager releases page in your browser to download the latest version")
+            accessibleDescription: qsTr("Open the ZFlash releases page in your browser to download the latest version")
             activeFocusOnTab: true
             onClicked: {
                 root.openDownloadPage()

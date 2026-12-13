@@ -4,7 +4,7 @@
 # Run with --rebuild to do a full cmake rebuild first.
 set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-APP="$SCRIPT_DIR/build/eve-imager.app"
+APP="$SCRIPT_DIR/build/ZFlash.app"
 IDENTITY="EVE Imager Dev"
 
 sign_app() {
@@ -28,7 +28,7 @@ if [ "$1" = "--rebuild" ]; then
     -DCMAKE_OSX_ARCHITECTURES="$ARCH"
   cmake --build "$SCRIPT_DIR/build" -j$(sysctl -n hw.ncpu)
   # cmake post-build already signs — just launch
-  pkill -x "eve-imager" 2>/dev/null; sleep 0.3
+  pkill -x "ZFlash" 2>/dev/null; sleep 0.3
   open "$APP"
   exit 0
 fi
@@ -40,5 +40,5 @@ fi
 
 sign_app
 echo "Launching..."
-pkill -x "eve-imager" 2>/dev/null; sleep 0.3
+pkill -x "ZFlash" 2>/dev/null; sleep 0.3
 open "$APP"

@@ -42,6 +42,7 @@
 #include <random>
 #include <QFile>
 #include <QFileInfo>
+#include <filesystem>
 #include <QDir>
 #include <QTextStream>
 #include <QProcess>
@@ -758,6 +759,8 @@ void ImageWriter::setSrc(const QUrl &url, quint64 downloadLen, quint64 extrLen, 
 /* Set device to write to */
 void ImageWriter::setDst(const QString &device, quint64 deviceSize)
 {
+    _checkDrive = false;
+    _selectedRow = QPersistentModelIndex();
     _dst = device;
     _devLen = deviceSize;
     _dstIsFile = false;
@@ -772,6 +775,53 @@ void ImageWriter::setDst(const QString &device, quint64 deviceSize)
     }
 
     qDebug() << "Device selection changed to:" << device;
+}
+
+// Pin the row, not its position or display name. Removing and reinserting a
+// device with the same OS path invalidates the old persistent model index.
+bool ImageWriter::selectDrive(const QString &device, quint64 size, bool system)
+{
+    for (int row = 0; row < _drivelist.rowCount(); ++row) {
+        const QModelIndex index = _drivelist.index(row);
+        if (index.data(DriveListModel::deviceRole).toString() != device)
+            continue;
+        setDst(device, size);
+        _selectedRow = index;
+        _systemDrive = system;
+        _checkDrive = true;
+        if (destinationMatches(device))
+            return true;
+        break;
+    }
+    setDst(QString());
+    return false;
+}
+
+bool ImageWriter::destinationMatches(const QString &device) const
+{
+    if (!_selectedDeviceValid || device.isEmpty() || _dst != device)
+        return false;
+    return !_checkDrive || (_selectedRow.isValid() && _drivelist.lastError().isEmpty()
+        && _selectedRow.data(DriveListModel::deviceRole).toString() == device
+        && _selectedRow.data(DriveListModel::sizeRole).toULongLong() == _devLen
+        && _selectedRow.data(DriveListModel::isSystemRole).toBool() == _systemDrive
+        && !_selectedRow.data(DriveListModel::isReadOnlyRole).toBool());
+}
+
+bool ImageWriter::sameImageFile(const QString &source, const QString &output, bool compressed) const
+{
+    if (source.isEmpty() || output.isEmpty())
+        return false;
+    const QFileInfo input(source);
+    const auto matches = [&input](const QString &path) {
+        const QFileInfo target(path);
+        std::error_code ec;
+        return QDir::cleanPath(input.absoluteFilePath()) == QDir::cleanPath(target.absoluteFilePath())
+            || std::filesystem::equivalent(input.filesystemFilePath(), target.filesystemFilePath(), ec);
+    };
+    // Compressed exports use two working paths before the final rename.
+    return matches(output) || (compressed && (matches(output + QStringLiteral(".uncompressed"))
+                                           || matches(output + QStringLiteral(".part"))));
 }
 
 bool ImageWriter::_dstCompressed() const
@@ -845,6 +895,10 @@ void ImageWriter::_setUpThreadDestination()
 {
     if (!_thread)
         return;
+    connect(_thread, &DownloadThread::writeOutcome, this, [this](bool verified, bool ejected) {
+        _writeVerified = verified;
+        _driveEjected = ejected;
+    });
     _thread->setDestinationIsFile(_dstIsFile);
     if (_dstIsFile && _dstCompressed())
         _thread->setCompressedOutput(_dst);
@@ -859,22 +913,10 @@ void ImageWriter::_setUpThreadDestination()
 
 void ImageWriter::setRpibootDevice(const QString &deviceId)
 {
+    setDst(deviceId);
     _rpibootDeviceId = deviceId;
     _rpibootStorageTarget = storageTarget;
     _isRpibootDevice = true;
-    // And no longer the other kind. setFastbootDevice() clears this flag's
-    // counterpart for the same reason: choosePath() asks the fastboot
-    // question first, so a board selected here while that was still set
-    // would be sent down the fastboot path -- the imager talking fastboot to
-    // something that is not listening for it, having skipped the bootstrap
-    // that would have made it listen. Both states can be in the storage list
-    // at once, and the step that fills it in calls one setter per selection
-    // with no reset in between.
-    _isFastbootDevice = false;
-    _selectedDeviceValid = true;
-    // Set _dst to the rpiboot ID so readyToWrite() passes
-    _dst = deviceId;
-    _devLen = 0;
 
     qDebug() << "rpiboot device selected:" << deviceId
              << "storageTarget=" << (storageTarget.isEmpty() ? QStringLiteral("<unset>") : storageTarget);
@@ -902,11 +944,8 @@ void ImageWriter::setFastbootDevice(const QString &device, quint64 size)
         _fastbootBlockDevice = QStringLiteral("mmcblk0");
     }
 
+    setDst(device, size);
     _isFastbootDevice = true;
-    _isRpibootDevice = false;
-    _dst = device;
-    _devLen = size;
-    _selectedDeviceValid = true;
 
     qDebug() << "Fastboot device selected:" << device
              << "id=" << _fastbootId << "block=" << _fastbootBlockDevice;
@@ -1796,21 +1835,11 @@ void ImageWriter::startWrite()
     // Clean up the previous write's thread, which is routinely still running:
     // the exit paths cannot have collected it yet.
     if (_thread) {
-        // Cut it off before letting go. deleteLater() only schedules the
-        // deletion, so without this the previous write's queued signals are
-        // still delivered afterwards -- finished(), but equally a late
-        // success() or error() -- and get answered as though they belonged
-        // to the write now starting.
-        disconnect(_thread, nullptr, this, nullptr);
-        // success() is emitted from inside run(), so a caller acting on it is
-        // ahead of the thread ending: with eject on, run() still has a 500 ms
-        // sleep and the eject itself to go. Deleting a running QThread is
-        // fatal, so let it delete itself once it finishes. The direct call
-        // stays for a thread that has already finished, whose finished() has
-        // fired and will not fire again; twice is harmless, never is a leak.
-        connect(_thread, &QThread::finished, _thread, &QObject::deleteLater);
-        if (_thread->isFinished())
-            _thread->deleteLater();
+        if (_thread->isRunning()) {
+            onError(tr("The previous write is still stopping. Wait a moment and try again."));
+            return;
+        }
+        _thread->deleteLater();
         _thread = nullptr;
     }
 
@@ -1836,6 +1865,24 @@ void ImageWriter::startWrite()
         _fastbootFlashThread = nullptr;
     }
 
+    _driveEjected = false;
+    _writeVerified = false;
+    const auto preflightError = [this](const QString &message) {
+        onError(tr("Nothing was written. %1").arg(message));
+    };
+    if (_checkDrive && !destinationMatches(_dst)) {
+        preflightError(tr("This drive is no longer available. Choose the destination again."));
+        return;
+    }
+    if (_dstIsFile && _src.isLocalFile() && sameImageFile(_src.toLocalFile(), _dst, _dstCompressed())) {
+        preflightError(tr("Choose a different output file. This is the image being read."));
+        return;
+    }
+    const QString configError = eveConfigError(_eveConfig);
+    if (!configError.isEmpty()) {
+        preflightError(configError);
+        return;
+    }
     if (!readyToWrite())
     {
         // Provide a user-visible error rather than silently returning, so the UI can recover
@@ -1862,7 +1909,7 @@ void ImageWriter::startWrite()
             reason = tr("Unknown precondition failure.");
         }
 
-        emit error(tr("Cannot start write. %1").arg(reason));
+        preflightError(tr("Cannot start write. %1").arg(reason));
         return;
     }
 
@@ -1974,14 +2021,24 @@ void ImageWriter::startWrite()
         const QString err = _localSourceError(_src.toLocalFile());
         if (!err.isEmpty())
         {
-            onError(err);
+            preflightError(tr("Source file not found: %1").arg(localPath));
+            return;
+        }
+        if (!localFi.isFile())
+        {
+            preflightError(tr("Source is not a regular file: %1").arg(localPath));
+            return;
+        }
+        if (!localFi.isReadable())
+        {
+            preflightError(tr("Source file is not readable: %1").arg(localPath));
             return;
         }
     }
 
     if (_devLen && _extrLen > _devLen)
     {
-        emit error(tr("Storage capacity is not large enough.\n\n"
+        preflightError(tr("Storage capacity is not large enough.\n\n"
                       "The image requires at least %1 of storage.")
                    .arg(formatSize(_extrLen)));
         return;
@@ -1999,7 +2056,7 @@ void ImageWriter::startWrite()
         const qint64 needed = static_cast<qint64>(_extrLen) + (_dstCompressed() ? static_cast<qint64>(_extrLen / 8) : 0);
         if (volume.isValid() && volume.isReady() && available < needed)
         {
-            emit error((_dstCompressed()
+            preflightError((_dstCompressed()
                         ? tr("Not enough free space in '%1'.\n\n"
                              "Saving a compressed image needs %2 while it is being made; %3 is free.")
                         : tr("Not enough free space in '%1'.\n\n"
@@ -2012,7 +2069,10 @@ void ImageWriter::startWrite()
 
     if (_extrLen && !_multipleFilesInZip && _extrLen % 512 != 0)
     {
-        qDebug() << "Image size" << _extrLen << "is not a multiple of 512 bytes. The last sector will be zero-padded.";
+        preflightError(tr("Choose a valid disk image.\n\n"
+                      "File size %1 bytes is not a multiple of 512 bytes.")
+                   .arg(_extrLen));
+        return;
     }
 
     // Start performance stats session early so cache lookup is captured
@@ -2181,12 +2241,10 @@ void ImageWriter::startWrite()
     connect(_thread, SIGNAL(finalizing()), SLOT(onFinalizing()));
     connect(_thread, SIGNAL(preparationStatusUpdate(QString)), SLOT(onPreparationStatusUpdate(QString)));
     // Ensure cleanup of thread pointer on finish in all paths
-    connect(_thread, &QThread::finished, this, [this]() {
-        if (_thread)
-        {
-            _thread->deleteLater();
+    connect(_thread, &QThread::finished, this, [this, thread = _thread]() {
+        if (_thread == thread)
             _thread = nullptr;
-        }
+        thread->deleteLater();
     });
 
     // Connect to progress signals if this is a DownloadExtractThread
@@ -2229,8 +2287,7 @@ void ImageWriter::startWrite()
         // Also transition state to Verifying when verify progress first arrives
         connect(downloadThread, &DownloadExtractThread::verifyProgressChanged,
                 this, [this](quint64 /*now*/, quint64 /*total*/){
-                    if (_writeState != WriteState::Verifying && _writeState != WriteState::Finalizing &&
-                        _writeState != WriteState::Succeeded && _writeState != WriteState::Cancelling)
+                    if (_writeState == WriteState::Preparing || _writeState == WriteState::Writing)
                         setWriteState(WriteState::Verifying);
                 });
         
@@ -2538,11 +2595,18 @@ DownloadExtractThread *ImageWriter::createDownloadThread(const QByteArray &url,
 
 void ImageWriter::cancelWrite()
 {
+    if (_writeState != WriteState::Preparing && _writeState != WriteState::Writing &&
+        _writeState != WriteState::Verifying && _writeState != WriteState::Finalizing)
+        return;
     setWriteState(WriteState::Cancelling);
 
     if (_waitingForCacheVerification)
     {
-        skipCacheVerification();
+        _waitingForCacheVerification = false;
+        disconnect(_cacheManager, &CacheManager::cacheVerificationProgress, this, &ImageWriter::onCacheVerificationProgress);
+        disconnect(_cacheManager, &CacheManager::cacheVerificationComplete, this, &ImageWriter::onCacheVerificationComplete);
+        emit cacheVerificationFinished();
+        onCancelled();
         return;
     }
 
@@ -2574,23 +2638,16 @@ void ImageWriter::cancelWrite()
         return;
     }
 
-    if (_thread)
-    {
-        connect(_thread, SIGNAL(finished()), SLOT(onCancelled()));
+    if (!_thread) {
+        onCancelled();
+        return;
+    }
+    // A finished signal can already be queued, so check again after connecting.
+    connect(_thread, &QThread::finished, this, &ImageWriter::onCancelled, Qt::SingleShotConnection);
+    if (_thread->isRunning())
         _thread->cancelDownload();
-    }
-
-    if (!_thread || !_thread->isRunning())
-    {
-        // Nothing is running, so no thread will ever finish and call
-        // onCancelled() to move the state on. Without this the state stays
-        // at Cancelling for good, and startWrite()'s re-entry guard -- which
-        // rejects Cancelling -- then silently ignores every write from here
-        // on: no error, no progress, nothing on screen. Reached whenever
-        // Cancel lands after the write has already finished.
-        setWriteState(WriteState::Cancelled);
-        _emitCancelled();
-    }
+    else
+        onCancelled();
 }
 
 /* Skip only the current post-write verification pass */
@@ -2634,18 +2691,10 @@ void ImageWriter::skipCacheVerification()
 
 void ImageWriter::onCancelled()
 {
+    if (_writeState != WriteState::Cancelling)
+        return;
     setWriteState(WriteState::Cancelled);
     stopProgressPolling();
-
-    // Clean up thread
-    QObject *senderObj = sender();
-    if (senderObj) {
-        senderObj->deleteLater();
-        if (senderObj == _thread)
-        {
-            _thread = nullptr;
-        }
-    }
 
     // End performance stats session
     _performanceStats->endSession(false, _cancelledDueToDeviceRemoval ? "Device removed" : "Cancelled by user");
@@ -3750,7 +3799,7 @@ void ImageWriter::onSuccess()
 
     emit success();
 
-    if (_settings.value("beep").toBool()) {
+    if (getBoolSetting("beep") && isBeepAvailable()) {
         PlatformQuirks::beep();
     }
 }
@@ -3785,13 +3834,16 @@ void ImageWriter::onError(QString msg)
     
     emit error(msg);
 
-    if (_settings.value("beep").toBool()) {
+    if (getBoolSetting("beep") && isBeepAvailable()) {
         PlatformQuirks::beep();
     }
 }
 
 void ImageWriter::onFinalizing()
 {
+    if (_writeState != WriteState::Preparing && _writeState != WriteState::Writing &&
+        _writeState != WriteState::Verifying)
+        return;
     setWriteState(WriteState::Finalizing);
     _performanceStats->recordFinalising();
     emit finalizing();
@@ -4485,7 +4537,7 @@ void ImageWriter::keychainPermissionResponse(bool granted)
 bool ImageWriter::getBoolSetting(const QString &key)
 {
     /* Some keys have defaults */
-    if (key == "eject")
+    if (key == "eject" || key == "beep")
         return _settings.value(key, true).toBool();
     else if (key == "check_version")
         return _settings.value(key, CHECK_VERSION_DEFAULT).toBool();
@@ -4834,6 +4886,13 @@ bool ImageWriter::isSecureBootForcedByCliFlag() const
 void ImageWriter::setEveConfig(const QVariantMap &config)
 {
     _eveConfig = config;
+}
+
+QVariantMap ImageWriter::eveConfigIssue(const QVariantMap &config)
+{
+    QString field;
+    const QString message = EveConfigurator::validate(config, &field);
+    return {{QStringLiteral("field"), field}, {QStringLiteral("message"), message}};
 }
 
 QString ImageWriter::eveConfigError(const QVariantMap &config)
@@ -5711,12 +5770,8 @@ void ImageWriter::onSelectedDeviceRemoved(const QString &device)
             // Write completed successfully and now drive was ejected - this is normal
             qDebug() << "Device removed after successful write - ignoring (likely ejected)";
             // Don't notify UI - this is expected behavior after successful write
-        } else if (_writeState == WriteState::Failed || _writeState == WriteState::Cancelled) {
-            // Write already failed or was cancelled - error message already shown
-            qDebug() << "Device removed but write already failed/cancelled - suppressing duplicate notification";
-            // Don't notify UI - error already displayed
         } else {
-            // Idle state - device removed when not writing
+            // Invalidate a retry target just as we would an idle selection.
             emit selectedDeviceRemoved();
         }
     }
@@ -5781,12 +5836,10 @@ void ImageWriter::_continueStartWriteAfterCacheVerification(bool cacheIsValid)
     connect(_thread, SIGNAL(finalizing()), SLOT(onFinalizing()));
     connect(_thread, SIGNAL(preparationStatusUpdate(QString)), SLOT(onPreparationStatusUpdate(QString)));
     // Ensure cleanup of thread pointer on finish in all paths
-    connect(_thread, &QThread::finished, this, [this]() {
-        if (_thread)
-        {
-            _thread->deleteLater();
+    connect(_thread, &QThread::finished, this, [this, thread = _thread]() {
+        if (_thread == thread)
             _thread = nullptr;
-        }
+        thread->deleteLater();
     });
 
     // Connect to progress signals if this is a DownloadExtractThread
@@ -5829,8 +5882,7 @@ void ImageWriter::_continueStartWriteAfterCacheVerification(bool cacheIsValid)
         // Also transition state to Verifying when verify progress first arrives
         connect(downloadThread, &DownloadExtractThread::verifyProgressChanged,
                 this, [this](quint64 /*now*/, quint64 /*total*/){
-                    if (_writeState != WriteState::Verifying && _writeState != WriteState::Finalizing &&
-                        _writeState != WriteState::Succeeded && _writeState != WriteState::Cancelling)
+                    if (_writeState == WriteState::Preparing || _writeState == WriteState::Writing)
                         setWriteState(WriteState::Verifying);
                 });
         

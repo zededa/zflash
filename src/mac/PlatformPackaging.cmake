@@ -6,7 +6,7 @@ if(BUILD_CLI_ONLY)
 else()
     # GUI build: create app bundle
     # Set application name with proper spacing
-    set(APP_NAME "EVE-Imager")
+    set(APP_NAME "${PROJECT_NAME}")
 
     # Set all required bundle properties
     set(MACOSX_BUNDLE_BUNDLE_NAME "${APP_NAME}")
@@ -194,25 +194,20 @@ add_custom_command(TARGET ${PROJECT_NAME}
     COMMENT "Removing unused QML theme directories and modules (keeping Material theme + Basic fallback)"
 )
 
-# Install EVE-Imager icon into the app bundle.
-# We ship only the .icns (no .car); macOS falls back cleanly to .icns when
-# Assets.car is absent, so we remove any Qt-generated Assets.car here.
+# Install both the native appearance catalog and the legacy fallback after macdeployqt.
 set(PRECOMPILED_ICNS "${CMAKE_CURRENT_SOURCE_DIR}/icons/AppIcon-compiled.icns")
-if(EXISTS "${PRECOMPILED_ICNS}" AND NOT BUILD_CLI_ONLY)
-    message(STATUS "Installing EVE-Imager icon: ${PRECOMPILED_ICNS}")
+set(PRECOMPILED_CAR "${CMAKE_CURRENT_SOURCE_DIR}/icons/AppIcon-compiled.car")
+if(EXISTS "${PRECOMPILED_ICNS}" AND EXISTS "${PRECOMPILED_CAR}")
+    set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS
+        "${PRECOMPILED_ICNS}" "${PRECOMPILED_CAR}")
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E echo "Installing EVE-Imager icon..."
-        # Remove any Qt-generated or leftover Assets.car so it cannot override AppIcon.icns
-        COMMAND ${CMAKE_COMMAND} -E remove -f "${APP_BUNDLE_PATH}/Contents/Resources/Assets.car"
-        # Remove any stale .icon directories from previous builds
-        COMMAND ${CMAKE_COMMAND} -E remove_directory "${APP_BUNDLE_PATH}/Contents/Resources/app_icon_macos.icon"
-        COMMAND ${CMAKE_COMMAND} -E remove_directory "${APP_BUNDLE_PATH}/Contents/Resources/AppIcon.icon"
-        # Install the EVE-Imager .icns (named AppIcon.icns to match CFBundleIconFile)
-        COMMAND ${CMAKE_COMMAND} -E copy
-            "${PRECOMPILED_ICNS}"
-            "${APP_BUNDLE_PATH}/Contents/Resources/AppIcon.icns"
-        COMMENT "Installing EVE-Imager icon (AppIcon.icns)"
+        COMMAND ${CMAKE_COMMAND} -E copy "${PRECOMPILED_ICNS}" "${APP_BUNDLE_PATH}/Contents/Resources/AppIcon.icns"
+        COMMAND ${CMAKE_COMMAND} -E copy "${PRECOMPILED_CAR}" "${APP_BUNDLE_PATH}/Contents/Resources/Assets.car"
+        COMMENT "Installing Classic icon and appearance variants"
+        VERBATIM
     )
+else()
+    message(FATAL_ERROR "Missing macOS icon assets. Run src/icons/generate-app-icons.py and src/icons/compile-icon.sh.")
 endif()
 
 # MUST be the LAST POST_BUILD step: remove broken symlinks (left by pruning),

@@ -27,8 +27,8 @@ ApplicationWindow {
     // Expose overlay root to child components for dialog parenting
     readonly property alias overlayRootItem: overlayRoot
 
-    width: imageWriter.isEmbeddedMode() ? -1 : Style.scaled(880)
-    height: imageWriter.isEmbeddedMode() ? -1 : Style.scaled(640)
+    width: imageWriter.isEmbeddedMode() ? -1 : Style.scaled(1040)
+    height: imageWriter.isEmbeddedMode() ? -1 : Style.scaled(690)
     minimumWidth: imageWriter.isEmbeddedMode() ? -1 : Style.scaled(760)
     minimumHeight: imageWriter.isEmbeddedMode() ? -1 : Style.scaled(580)
 
@@ -49,7 +49,7 @@ ApplicationWindow {
     property bool isOffline: ImageWriterSingleton.isOsListUnavailable
     
     title: {
-        var baseTitle = qsTr("EVE Imager %1").arg(imageWriter.constantVersion())
+        var baseTitle = qsTr("ZFlash %1").arg(imageWriter.constantVersion())
         if (isOffline) {
             baseTitle += " — " + qsTr("Offline")
         }
@@ -58,12 +58,13 @@ ApplicationWindow {
 
     Component.onCompleted: {
         // Set the main window for modal file dialogs
-        ImageWriterSingleton.setMainWindow(window)
-        // Initial privileged-helper-state evaluation: the C++ constructor
-        // probes state before QML is wired, so a startup with the helper
-        // already disabled produces no transition for Connections to fire
-        // on. Evaluate once here so the dialog opens at launch when needed.
-        window._evaluatePrivilegedHelperState()
+        imageWriter.setMainWindow(window)
+        PlatformHelper.setAppIcon(Style.desktopIcon)
+    }
+
+    Connections {
+        target: Style
+        function onDesktopIconChanged() { PlatformHelper.setAppIcon(Style.desktopIcon) }
     }
 
     onClosing: function (close) {
@@ -309,7 +310,8 @@ ApplicationWindow {
     // Specific dialog for storage removal during write
     BaseDialog {
         id: storageRemovedDialog
-        objectName: "storageRemovedDialog"
+        property bool interrupted: false
+        imageWriter: window.imageWriter
         parent: overlayRoot
         anchors.centerIn: parent
 
@@ -345,7 +347,9 @@ ApplicationWindow {
 
         FocusableText {
             id: storageRemovedMessage
-            text: qsTr("The storage device was removed while writing, so the operation was cancelled. Please reinsert the device or select a different one to continue.")
+            text: storageRemovedDialog.interrupted
+                  ? qsTr("The drive was removed while writing. Flash it again before using it.")
+                  : qsTr("The selected drive was disconnected. Reconnect it or choose a different destination.")
             wrapMode: Text.WordWrap
             font.pointSize: Style.fontSizeDescription
             font.family: Style.fontFamily
@@ -408,7 +412,7 @@ ApplicationWindow {
 
         FocusableText {
             id: quitMessage
-            text: qsTr("EVE Imager is still busy. Are you sure you want to quit?")
+            text: qsTr("ZFlash is still busy. Are you sure you want to quit?")
             font.pointSize: Style.fontSizeDescription
             font.family: Style.fontFamily
             color: Style.textDescriptionColor
@@ -426,14 +430,14 @@ ApplicationWindow {
             ImButton {
                 id: quitNoButton
                 text: CommonStrings.no
-                accessibleDescription: qsTr("Return to EVE Imager and continue the current operation")
+                accessibleDescription: qsTr("Return to ZFlash and continue the current operation")
                 activeFocusOnTab: true
                 onClicked: quitDialog.close()
             }
             ImButtonRed {
                 id: quitYesButton
                 text: CommonStrings.yes
-                accessibleDescription: qsTr("Force quit EVE Imager and cancel the current write operation")
+                accessibleDescription: qsTr("Force quit ZFlash and cancel the current write operation")
                 activeFocusOnTab: true
                 onClicked: {
                     window.forceQuit = true;
@@ -596,7 +600,7 @@ ApplicationWindow {
             ImButton {
                 id: installAuthButton
                 text: qsTr("Install Authorization")
-                accessibleDescription: qsTr("Install system authorization to allow EVE Imager to run with elevated privileges")
+                accessibleDescription: qsTr("Install system authorization to allow ZFlash to run with elevated privileges")
                 activeFocusOnTab: true
                 visible: ImageWriterSingleton && ImageWriterSingleton.isElevatableBundle()
                 // Make button wide enough to fit the text, with sensible bounds
@@ -614,7 +618,7 @@ ApplicationWindow {
             ImButtonRed {
                 id: exitButton
                 text: qsTr("Exit")
-                accessibleDescription: qsTr("Exit EVE Imager - you must restart with elevated privileges to write images")
+                accessibleDescription: qsTr("Exit ZFlash - you must restart with elevated privileges to write images")
                 activeFocusOnTab: true
                 onClicked: Qt.quit()
             }
@@ -690,47 +694,13 @@ ApplicationWindow {
     }
 
     /* Slots for signals imagewrite emits */
-    function onDownloadProgress(now, total) {
-        // Forward to wizard container
-        wizardContainer.onDownloadProgress(now, total);
-    }
-
-    function onWriteProgress(now, total) {
-        // Forward to wizard container
-        wizardContainer.onWriteProgress(now, total);
-    }
-
-    function onVerifyProgress(now, total) {
-        // Forward to wizard container
-        wizardContainer.onVerifyProgress(now, total);
-    }
-
-    function onPreparationStatusUpdate(msg) {
-        // Forward to wizard container
-        wizardContainer.onPreparationStatusUpdate(msg);
-    }
-
     function onError(msg) {
-        if (typeof ImageWriterSingleton.usbDriverMissing === "function"
-                && ImageWriterSingleton.usbDriverMissing()
-                && ImageWriterSingleton.canInstallUsbDriver()) {
-            usbDriverDialog.show(msg);
-            return;
-        }
+        // WritingStep owns write errors and their recovery actions.
+        if (wizardContainer.currentStep === wizardContainer.stepWriting)
+            return
         errorDialog.titleText = qsTr("Error");
         errorDialog.message = msg;
         errorDialog.open();
-    }
-
-    function onFinalizing() {
-        wizardContainer.onFinalizing();
-    }
-
-    function onCancelled() {
-        // Forward to wizard container to handle write cancellation
-        if (wizardContainer) {
-            wizardContainer.onWriteCancelled();
-        }
     }
 
     function onNetworkInfo(msg) {
@@ -741,15 +711,13 @@ ApplicationWindow {
 
     // Called from C++ when selected device is removed
     function onSelectedDeviceRemoved() {
-        if (wizardContainer)
-            wizardContainer.clearStorage();
-        else
-            ImageWriterSingleton.setDst("");
+        wizardContainer.clearDestination()
 
         // If we are past storage selection, navigate back there
         if (wizardContainer && wizardContainer.currentStep > wizardContainer.stepStorageSelection) {
             wizardContainer.jumpToStep(wizardContainer.stepStorageSelection);
             // Inform the user with the dedicated modern dialog (only if we navigated back)
+            storageRemovedDialog.interrupted = false
             storageRemovedDialog.open();
         }
         // If we're already on storage selection screen, don't show dialog - user can see the device disappeared
@@ -757,14 +725,11 @@ ApplicationWindow {
 
     // Called from C++ when a write was cancelled because the storage device was removed
     function onWriteCancelledDueToDeviceRemoval() {
-        if (wizardContainer)
-            wizardContainer.clearStorage();
-        else
-            ImageWriterSingleton.setDst("");
+        wizardContainer.clearDestination(qsTr("Write interrupted. Flash the drive again before using it."))
         // Navigate back to storage selection for safety
         if (wizardContainer)
             wizardContainer.jumpToStep(wizardContainer.stepStorageSelection);
-        // Show dedicated dialog
+        storageRemovedDialog.interrupted = true
         storageRemovedDialog.open();
     }
 

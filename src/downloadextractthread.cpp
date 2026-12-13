@@ -391,8 +391,9 @@ static inline void _checkResult(int r, struct archive *a)
 {
     if (r <= ARCHIVE_FAILED)
     {
-        const char *why = archive_error_string(a);
-        throw runtime_error(why ? why : "libarchive operation failed");
+        // Fatal
+        const char *reason = archive_error_string(a);
+        throw runtime_error(reason ? reason : "Cannot read the archive header");
     }
     if (r < ARCHIVE_OK)
     {
@@ -464,7 +465,7 @@ void DownloadExtractThread::extractImageRun()
         // Timer for pipeline instrumentation
         QElapsedTimer decompressTimer;
         
-        while (true)
+        while (!_cancelled)
         {
             // Acquire a slot from the write ring buffer
             // This blocks if all slots are in use (back-pressure from slow writes or async I/O)
@@ -541,7 +542,8 @@ void DownloadExtractThread::extractImageRun()
                             .toStdString());
                 }
                 
-                throw runtime_error(errorStr);
+                if (_cancelled) break;
+                throw runtime_error(errorStr ? errorStr : "Cannot read the image data");
             }
             if (size == 0) {
                 // Release the slot we acquired but won't use

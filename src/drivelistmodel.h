@@ -30,6 +30,7 @@ public:
     // QAbstractListModel overrides
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QHash<int, QByteArray> roleNames() const override;
+    Q_INVOKABLE QVariantMap get(int row) const;
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
     void startPolling();
     void stopPolling();

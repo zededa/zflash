@@ -1,7 +1,6 @@
 #!/bin/bash
 
-# Simple DMG creation using create-dmg tool
-# This replaces the complex AppleScript-based approach with a reliable solution
+# Stage and sign the bundle before applying the shared Finder layout.
 
 set -e
 
@@ -9,14 +8,16 @@ set -e
 APP_NAME="@APP_NAME@"
 PROJECT_NAME="@CMAKE_PROJECT_NAME@"
 SOURCE_APP_PATH="@CMAKE_BINARY_DIR@/${PROJECT_NAME}.app"
-DMG_APP_PATH="@CMAKE_BINARY_DIR@/${APP_NAME}.app"
+# Stage the signed copy separately, even when both bundles have the same name.
+STAGE_DIR="$(mktemp -d "@CMAKE_BINARY_DIR@/dmg-stage.XXXXXX")" || exit 1
+trap 'rm -rf "$STAGE_DIR"' EXIT
+DMG_APP_PATH="$STAGE_DIR/${APP_NAME}.app"
 FINAL_DMG_PATH="@FINAL_DMG_PATH@"
-DMG_BACKGROUND_PATH="@CMAKE_BINARY_DIR@/dmg_background.png"
 SIGNING_IDENTITY="@IMAGER_SIGNING_IDENTITY@"
 SHOULD_NOTARIZE="@IMAGER_NOTARIZE_APP@"
 KEYCHAIN_PROFILE="@IMAGER_NOTARIZE_KEYCHAIN_PROFILE@"
 
-echo "Creating styled DMG using create-dmg..."
+echo "Creating styled DMG..."
 
 # Show configuration
 echo "Configuration:"
@@ -28,14 +29,6 @@ echo "  Notarize: ${SHOULD_NOTARIZE:-'OFF'}"
 echo "  Keychain Profile: ${KEYCHAIN_PROFILE:-'(not set)'}"
 echo ""
 
-# Check if create-dmg is installed
-if ! command -v create-dmg &> /dev/null; then
-    echo "Error: create-dmg is not installed."
-    echo "Please install it using: brew install create-dmg"
-    echo "Or download from: https://github.com/create-dmg/create-dmg"
-    exit 1
-fi
-
 # Verify source app bundle exists
 if [ ! -d "$SOURCE_APP_PATH" ]; then
     echo "Error: Source app bundle not found at $SOURCE_APP_PATH"
@@ -44,7 +37,6 @@ fi
 
 # Copy app bundle with display name for DMG
 echo "Copying app bundle with display name..."
-rm -rf "$DMG_APP_PATH"
 cp -R "$SOURCE_APP_PATH" "$DMG_APP_PATH"
 
 # The source bundle was deployed and pruned at build time; deploying again
@@ -124,53 +116,15 @@ else
     echo "No signing identity provided, skipping app bundle signing"
 fi
 
-# Remove existing DMG and background image to force regeneration
+# Use the same artwork and icon positions for local and signed releases.
 rm -f "$FINAL_DMG_PATH"
-rm -f "$DMG_BACKGROUND_PATH"
-
-# Generate background image fresh each time
-echo "Generating DMG background image..."
-"@CMAKE_CURRENT_SOURCE_DIR@/mac/generate_dmg_background.sh" "$DMG_BACKGROUND_PATH" "@IMAGER_VERSION_STR@" || {
-    echo "Warning: Failed to generate background image, proceeding without custom background"
-}
-
-# Create DMG using create-dmg
-echo "Creating DMG with create-dmg..."
-
-# Build create-dmg command
-CREATE_DMG_CMD=(
-    create-dmg
-    --volname "${APP_NAME}"
-    --window-pos 200 120
-    --window-size 600 400
-    --icon-size 128
-    --icon "${APP_NAME}.app" 150 200
-    --app-drop-link 450 200
-)
-
-# Add background image if it exists
-if [ -f "$DMG_BACKGROUND_PATH" ]; then
-    echo "Using custom background image: $DMG_BACKGROUND_PATH"
-    CREATE_DMG_CMD+=(--background "$DMG_BACKGROUND_PATH")
-else
-    echo "No custom background image found, using default"
-fi
+bash "@CMAKE_CURRENT_SOURCE_DIR@/mac/package_dmg.sh" "$DMG_APP_PATH" "$FINAL_DMG_PATH"
 
 # Sign the disk image itself too; Gatekeeper checks it before mounting.
-if [ -n "$SIGNING_IDENTITY" ] && [ "$SIGNING_IDENTITY" != "NONE" ]; then
-    CREATE_DMG_CMD+=(--codesign "$SIGNING_IDENTITY")
+if [ -n "$SIGNING_IDENTITY" ] && [ "$SIGNING_IDENTITY" != "NONE" ] && [ -f "$FINAL_DMG_PATH" ]; then
+    echo "Signing the DMG..."
+    codesign --force --verbose --sign "$SIGNING_IDENTITY" --timestamp "$FINAL_DMG_PATH"
 fi
-
-# Add output path and source
-CREATE_DMG_CMD+=("$FINAL_DMG_PATH" "$DMG_APP_PATH")
-
-# Execute create-dmg (this will create the DMG)
-echo "Running create-dmg with command:"
-echo "${CREATE_DMG_CMD[*]}"
-"${CREATE_DMG_CMD[@]}" || {
-    echo "Error: create-dmg failed"
-    exit 1
-}
 
 # Verify DMG was created
 if [ ! -f "$FINAL_DMG_PATH" ]; then
@@ -305,22 +259,5 @@ if [ "$SHOULD_NOTARIZE" = "ON" ] && [ -n "$KEYCHAIN_PROFILE" ] && [ "$KEYCHAIN_P
         exit 1
     fi
  fi
- 
- # Last, as stapling changes the DMG, and before the bundle it hashes goes.
- "@CMAKE_COMMAND@" -DSBOM_INPUTS="@RPI_IMAGER_SBOM_INPUTS@" \
-     -DSBOM_HASH_ROOT="$DMG_APP_PATH" \
-     -DSBOM_SCAN_ROOT="$DMG_APP_PATH/Contents" \
-     -DSBOM_COPY_DIRS= -DSBOM_HASH_EXCLUDE= \
-     -DSBOM_OUTPUT_DIR="$(dirname "$FINAL_DMG_PATH")" \
-     -DSBOM_ARTEFACT="$FINAL_DMG_PATH" \
-     -DSBOM_LIFECYCLE=post-build \
-     -P "@RPI_IMAGER_SBOM_GENERATOR@" || {
-     echo "Error: failed to write the SBOM beside the DMG"
-     exit 1
- }
-
- # Clean up temporary app bundle copy
- echo "Cleaning up temporary app bundle..."
- rm -rf "$DMG_APP_PATH"
  
  exit 0 

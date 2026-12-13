@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# macOS post-build script for Raspberry Pi Imager
+# macOS post-build script for ZFlash
 # This script creates a styled DMG for distribution
 
 set -e
@@ -28,7 +28,7 @@ echo "Found app bundle: $APP_PATH"
 echo "Cleaning up existing DMGs..."
 rm -f "$FINAL_DMG_PATH"
 
-# Create styled DMG using create-dmg
+# Package the signed app with the shared Finder layout.
 echo "Creating styled DMG..."
 "@CMAKE_BINARY_DIR@/create_styled_dmg.sh" || {
     echo "Error: Failed to create styled DMG"
@@ -65,4 +65,4 @@ fi
 echo ""
 echo "Users can drag the app to Applications for easy installation!"
 
-exit 0 
+exit 0

@@ -3,11 +3,11 @@
   <id>com.raspberrypi.rpi-imager</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>Apache-2.0</project_license>
-  <name>EVE Imager</name>
+  <name>ZFlash</name>
   <summary>LF Edge EVE-OS imaging utility</summary>
   <description>
     <p>
-      EVE Imager downloads LF Edge EVE-OS installer images directly from
+      ZFlash downloads LF Edge EVE-OS installer images directly from
       GitHub, lets you pre-configure device settings (controller URL, network,
       WiFi), and writes the image to a USB drive — all in one guided workflow.
     </p>
@@ -18,11 +18,11 @@
     </p>
   </description>
   <launchable type="desktop-id">com.raspberrypi.rpi-imager.desktop</launchable>
-  <url type="homepage">https://github.com/michiel-zededa/eve-imager</url>
-  <url type="bugtracker">https://github.com/michiel-zededa/eve-imager/issues</url>
+  <url type="homepage">https://github.com/zededa/zflash</url>
+  <url type="bugtracker">https://github.com/zededa/zflash/issues</url>
   <developer_name>ZEDEDA, Inc.</developer_name>
   <provides>
-    <binary>eve-imager</binary>
+    <binary>zflash</binary>
   </provides>
   <releases>
     <release version="@IMAGER_VERSION_STR@" />

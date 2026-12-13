@@ -14,22 +14,32 @@ import RpiImager
 
 TabButton {
     id: control
+    property string iconName: ""
+    readonly property color ink: checked ? Style.accentText : hovered ? Style.text : Style.muted
 
     font.family: Style.fontFamily
     font.pointSize: Style.fontSizeFormLabel
     font.weight: Style.fontWeightMedium
     width: implicitWidth
     implicitHeight: Style.scaled(40)
-    leftPadding: Style.spacingMedium
-    rightPadding: Style.spacingMedium
+    leftPadding: 0
+    rightPadding: 0
 
-    contentItem: Text {
-        text: control.text
-        font: control.font
-        color: control.checked ? Style.text : (control.hovered ? Style.text : Style.muted)
-        horizontalAlignment: Text.AlignHCenter
-        verticalAlignment: Text.AlignVCenter
-        elide: Text.ElideRight
+    contentItem: Row {
+        spacing: Style.spacingTiny
+        ImIcon {
+            visible: control.iconName.length > 0
+            anchors.verticalCenter: parent.verticalCenter
+            name: control.iconName
+            size: Style.scaled(18)
+            color: control.ink
+        }
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: control.text
+            font: control.font
+            color: control.ink
+        }
     }
 
     background: Item {

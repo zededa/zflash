@@ -255,6 +255,7 @@ public:
     QString _writeFailureReason() const;
 
 signals:
+    void writeOutcome(bool verified, bool ejected);
     void success();
     void error(QString msg);
     void cacheFileUpdated(QByteArray sha256);
@@ -409,7 +410,10 @@ protected:
     bool _flushStage();
     static QByteArray _proxy;
     std::atomic<bool> _cancelled;  // Atomic for safe access from timeout utility
-    bool _successful, _verifyEnabled, _cacheEnabled, _ejectEnabled;
+    bool _successful;
+    std::atomic<bool> _verifyEnabled;
+    bool _cacheEnabled, _ejectEnabled;
+    bool _verified = false;
     time_t _lastModified, _serverTime, _lastFailureTime;
     QElapsedTimer _timer;
     int _inputBufferSize;

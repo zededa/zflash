@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Script to create a stylized background image for the Raspberry Pi Imager DMG.
+Script to create a stylized background image for the ZFlash DMG.
 This creates a background that guides users to drag the app to Applications.
 """
 
@@ -76,29 +76,10 @@ def create_dmg_background(output_path="dmg_background.png", version_str="", widt
     
     # Draw title with version if provided
     if version_str:
-        title_text = f"Raspberry Pi Imager {version_str}"
+        title_text = f"ZFlash {version_str}"
     else:
-        title_text = "Raspberry Pi Imager"
-
-    # Shrink the title to fit the window width — a long version string
-    # (e.g. "v2.0.9-45-g3f3f306f-dirty") would otherwise overflow both edges.
-    # Only scalable TrueType fonts can be resized; the default bitmap font can't.
-    if chosen_font_path:
-        base_title_size = 32
-        min_title_size = 14
-        title_margin = 40 * scale_factor          # min gap to each window edge
-        max_title_width = high_width - (2 * title_margin)
-        title_size = base_title_size
-        while title_size > min_title_size:
-            candidate = ImageFont.truetype(chosen_font_path, title_size * scale_factor)
-            bbox = draw.textbbox((0, 0), title_text, font=candidate)
-            if (bbox[2] - bbox[0]) <= max_title_width:
-                break
-            title_size -= 1
-        title_font = ImageFont.truetype(chosen_font_path, title_size * scale_factor)
-        if title_size < base_title_size:
-            print(f"Scaled title font down to {title_size}px to fit '{title_text}'")
-
+        title_text = "ZFlash"
+    
     title_bbox = draw.textbbox((0, 0), title_text, font=title_font)
     title_width = title_bbox[2] - title_bbox[0]
     title_x = (high_width - title_width) // 2

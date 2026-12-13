@@ -23,10 +23,13 @@ WizardStepBase {
     required property ImageWriter imageWriter
     required property var wizardContainer
 
-    title: qsTr("Select EVE-OS image")
-    subtitle: qsTr("Choose a release to download, or select an image file you already have.")
+    title: qsTr("Choose an image")
+    subtitle: qsTr("Select an EVE-OS release or use a file from your computer.")
 
     showBackButton: false
+    nextButtonText: qsTr("Choose destination")
+    showVerificationHint: true
+    showForwardArrow: true
     showNextButton: true
     nextButtonEnabled: {
         if (tabBar.currentIndex === 0) {
@@ -57,13 +60,15 @@ WizardStepBase {
         }
 
         onReleasesReady: {
+            root.fetchError = ""
             // Restore prior version selection after a fetch (initial load only).
             var savedVersion = root.wizardContainer.eveVersion
             if (savedVersion.length > 0) {
                 var idx = releaseFetcher.versions.indexOf(savedVersion)
                 if (idx >= 0) {
                     versionCombo.currentIndex = idx
-                    return   // _refreshArchModel etc. will fire from onCurrentIndexChanged
+                    root._refreshArchModel()
+                    return
                 }
             }
             if (releaseFetcher.versions.length > 0 && versionCombo.currentIndex < 0) {
@@ -176,18 +181,15 @@ WizardStepBase {
     }
 
     function _syncWizardDownloadState() {
+        if (root.wizardContainer.currentStep !== root.wizardContainer.stepEveVersion || tabBar.currentIndex !== 0)
+            return
         var v = versionCombo.currentIndex >= 0 ? releaseFetcher.versions[versionCombo.currentIndex] : ""
         var a = archCombo.currentIndex >= 0 ? root.archModel[archCombo.currentIndex] : ""
         var h = hvCombo.currentIndex >= 0 ? root.hvModel[hvCombo.currentIndex] : ""
         // The lists describe the release's preferred image. If its ISO had
         // been chosen for saving, that choice ends here: pick the destination again.
-        if (root.wizardContainer.saveVariant.length > 0) {
-            root.wizardContainer.saveVariant = ""
-            root.wizardContainer.eveRawSelection = null
-            root.wizardContainer.saveFilePath = ""
-            root.wizardContainer.selectedStorageName = ""
-            root.imageWriter.setDst("")
-        }
+        if (root.wizardContainer.saveVariant.length > 0)
+            root.wizardContainer.clearDestination()
         var choice = root._choice()
         var p = choice ? choice.platform : ""
         root._setHardware(choice ? choice.hardware : "")
@@ -226,6 +228,37 @@ WizardStepBase {
               : qsTr("EVE-OS %1 · %2/%3/%4").arg(v).arg(a).arg(h).arg(p)
     }
 
+    function sizeLabel(bytes) {
+        if (bytes <= 0) return "—"
+        const mib = bytes / (1024 * 1024)
+        if (mib < 1024) return qsTr("%1 MiB").arg(Math.ceil(mib))
+        return qsTr("%1 GiB").arg(Math.ceil(mib / 1024 * 10) / 10)
+    }
+
+    component SizeRow: RowLayout {
+        required property string iconName
+        required property string label
+        required property string value
+        Layout.fillWidth: true
+        spacing: Style.spacingTiny
+        ImIcon { name: parent.iconName; size: Style.scaled(17); color: Style.muted }
+        Text {
+            Layout.fillWidth: true
+            text: parent.label
+            font.family: Style.fontFamily
+            font.pixelSize: Style.scaled(13)
+            color: Style.muted
+            wrapMode: Text.WordWrap
+        }
+        Text {
+            text: parent.value
+            font.family: Style.fontFamily
+            font.pixelSize: Style.scaled(14)
+            font.weight: Style.fontWeightSemiBold
+            color: Style.text
+        }
+    }
+
     // ── Content ────────────────────────────────────────────────────────────
     content: [
         ColumnLayout {
@@ -235,8 +268,9 @@ WizardStepBase {
             // Tab selector pinned to top
             TabBar {
                 id: tabBar
+                onCurrentIndexChanged: if (currentIndex === 0) root._scheduleSync()
                 Layout.fillWidth: true
-                spacing: Style.spacingTiny
+                spacing: Style.scaled(26)
                 // A hairline under the tabs; the selected tab draws its accent
                 // underline on top of it
                 background: Item {
@@ -249,8 +283,8 @@ WizardStepBase {
                     }
                 }
 
-                ImTabButton { text: qsTr("Download release") }
-                ImTabButton { text: qsTr("Use local image file") }
+                ImTabButton { text: qsTr("Releases"); iconName: "cloud" }
+                ImTabButton { text: qsTr("Local file"); iconName: "folder" }
             }
 
             // Tab pages
@@ -266,222 +300,257 @@ WizardStepBase {
 
                     Item { implicitHeight: Style.spacingXSmall }
 
-                    // Loading / error banner
-                    ImBanner {
-                        id: statusBanner
+                    RowLayout {
                         Layout.fillWidth: true
-                        kind: releaseFetcher.fetchFailed ? "warn" : "info"
-                        busy: releaseFetcher.loading
-                        text: releaseFetcher.loading ? releaseFetcher.statusMessage : root.fetchError
                         visible: releaseFetcher.loading || root.fetchError.length > 0
+                        ImBanner {
+                            Layout.fillWidth: true
+                            kind: releaseFetcher.loading ? "info" : "warn"
+                            busy: releaseFetcher.loading
+                            text: releaseFetcher.loading ? releaseFetcher.statusMessage : root.fetchError
+                        }
+                        ImButton {
+                            text: qsTr("Retry")
+                            visible: !releaseFetcher.loading
+                            onClicked: {
+                                root.fetchError = ""
+                                releaseFetcher.fetchReleases()
+                            }
+                        }
                     }
 
-                    ImCard {
-                        id: selectionCard
+                    Rectangle {
+                        id: releasePanel
                         Layout.fillWidth: true
-                        padding: 0
-                        spacing: 0
+                        implicitHeight: root.compact ? Style.scaled(122) : Style.scaled(148)
+                        color: Style.surface
+                        border.color: Style.border
+                        radius: Style.sectionBorderRadius
+                        readonly property bool narrow: width < Style.scaled(560)
+                        readonly property int inset: narrow ? Style.spacingLarge : Style.scaled(32)
 
-                        // The four selectors, two per row, label above control
-                        GridLayout {
-                            Layout.fillWidth: true
-                            Layout.margins: Style.cardPadding
-                            columns: 2
-                            columnSpacing: Style.spacingLarge
-                            rowSpacing: Style.spacingMedium
-                            uniformCellWidths: true
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: releasePanel.inset
+                            spacing: releasePanel.narrow ? Style.spacingSmallPlus : Style.scaled(30)
 
                             ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: Style.scaled(6)
+                                Layout.preferredWidth: releasePanel.width * 0.33
+                                spacing: Style.spacingXSmall
                                 RowLayout {
                                     spacing: Style.spacingTiny
-                                    WizardFormLabel {
-                                        text: qsTr("Version")
-                                        font.weight: Style.fontWeightMedium
+                                    Text {
+                                        text: "EVE-OS"
+                                        font.family: Style.fontFamily
+                                        font.pixelSize: Style.scaled(13)
+                                        font.weight: Style.fontWeightSemiBold
+                                        font.letterSpacing: 1.3
+                                        color: Style.text
                                     }
                                     ImPill {
                                         kind: "ok"
+                                        radius: 5
+                                        border.width: 0
                                         text: qsTr("LTS")
-                                        visible: versionCombo.currentIndex >= 0
-                                                 && versionCombo.currentText.indexOf("-lts") >= 0
+                                        visible: versionCombo.currentText.indexOf("-lts") >= 0
                                     }
-                                    Item { Layout.fillWidth: true }
                                 }
                                 ImComboBox {
                                     id: versionCombo
-                                    Layout.fillWidth: true
+                                    minimumPopupWidth: Style.scaled(196)
                                     model: releaseFetcher.versions
                                     enabled: !releaseFetcher.loading && count > 0
-                                    displayText: currentIndex >= 0 ? currentText : qsTr("Select version…")
-                                    Accessible.name: qsTr("Version")
+                                    leftPadding: 0
+                                    rightPadding: Style.scaled(26)
+                                    Layout.preferredWidth: Math.min(versionText.implicitWidth + rightPadding, releasePanel.width * 0.33)
+                                    implicitHeight: Style.scaled(49)
+                                    displayText: currentIndex >= 0 ? currentText.replace(/-lts$/i, "")
+                                                 : releaseFetcher.loading ? qsTr("Loading…") : qsTr("Select version")
+                                    Accessible.name: qsTr("EVE-OS version")
                                     onCurrentIndexChanged: root._refreshArchModel()
+                                    background: Rectangle {
+                                        color: "transparent"
+                                        radius: Style.controlBorderRadius
+                                        border.width: versionCombo.visualFocus ? Style.focusOutlineWidth : 0
+                                        border.color: Style.focusOutlineColor
+                                    }
+                                    contentItem: Text {
+                                        id: versionText
+                                        text: versionCombo.displayText
+                                        font.family: Style.fontFamily
+                                        font.pixelSize: Style.scaled(versionCombo.currentIndex < 0 ? 16 : root.compact ? 32 : 37)
+                                        font.bold: true
+                                        font.letterSpacing: -1
+                                        verticalAlignment: Text.AlignVCenter
+                                        fontSizeMode: Text.HorizontalFit
+                                        minimumPixelSize: Style.scaled(15)
+                                        elide: Text.ElideRight
+                                        color: Style.text
+                                    }
+                                    indicator: ImIcon {
+                                        x: versionCombo.width - width
+                                        y: (versionCombo.height - height) / 2
+                                        name: "chevron-down"
+                                        rotation: versionCombo.popup.visible ? 180 : 0
+                                        size: Style.scaled(21)
+                                        color: Style.accentText
+                                    }
                                 }
                             }
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: Style.scaled(6)
-                                WizardFormLabel {
-                                    text: qsTr("Architecture")
-                                    font.weight: Style.fontWeightMedium
-                                    Layout.preferredHeight: Style.scaled(24)
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                                ImComboBox {
-                                    id: archCombo
-                                    Layout.fillWidth: true
-                                    model: root.archModel
-                                    enabled: !releaseFetcher.loading && count > 0
-                                    displayText: currentIndex >= 0 ? currentText : qsTr("—")
-                                    Accessible.name: qsTr("Architecture")
-                                    onCurrentIndexChanged: root._refreshHvModel()
-                                }
-                            }
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: Style.scaled(6)
-                                WizardFormLabel {
-                                    text: qsTr("Hypervisor")
-                                    font.weight: Style.fontWeightMedium
-                                }
-                                ImComboBox {
-                                    id: hvCombo
-                                    Layout.fillWidth: true
-                                    model: root.hvModel
-                                    enabled: !releaseFetcher.loading && count > 0
-                                    displayText: currentIndex >= 0 ? currentText : qsTr("—")
-                                    Accessible.name: qsTr("Hypervisor")
-                                    onCurrentIndexChanged: root._refreshPlatformModel()
-                                }
-                            }
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: Style.scaled(6)
-                                WizardFormLabel {
-                                    text: qsTr("Platform")
-                                    font.weight: Style.fontWeightMedium
-                                }
-                                ImComboBox {
-                                    id: platformCombo
-                                    Layout.fillWidth: true
-                                    model: root.platformModel
-                                    enabled: !releaseFetcher.loading && count > 0
-                                    displayText: currentIndex >= 0 ? currentText : qsTr("—")
-                                    Accessible.name: qsTr("Platform")
-                                    onCurrentIndexChanged: root._scheduleSync()
-                                }
-                            }
-                        }
-
-                        // Card footer: what will be downloaded
-                        Rectangle {
-                            Layout.fillWidth: true
-                            implicitHeight: 1
-                            color: Style.border
-                            visible: assetPreview.visible
-                        }
-
-                        RowLayout {
-                            id: assetPreview
-                            Layout.fillWidth: true
-                            Layout.leftMargin: Style.cardPadding
-                            Layout.rightMargin: Style.cardPadding
-                            Layout.topMargin: Style.spacingSmallPlus
-                            Layout.bottomMargin: Style.spacingSmallPlus
-                            spacing: Style.spacingSmallPlus
-                            visible: !releaseFetcher.loading
-                                     && versionCombo.currentIndex >= 0
-                                     && archCombo.currentIndex >= 0
-                                     && hvCombo.currentIndex >= 0
-                                     && platformCombo.currentIndex >= 0
-                                     && root.platformModel.length > 0
-
-                            readonly property string v: visible ? (releaseFetcher.versions[versionCombo.currentIndex] || "") : ""
-                            readonly property string a: visible ? (root.archModel[archCombo.currentIndex] || "") : ""
-                            readonly property string h: visible ? (root.hvModel[hvCombo.currentIndex] || "") : ""
-                            readonly property var choice: visible ? root._choice() : null
-                            readonly property string p: choice ? choice.platform : ""
-
                             Rectangle {
-                                implicitWidth: Style.scaled(36)
-                                implicitHeight: Style.scaled(36)
-                                radius: Style.controlBorderRadius
-                                color: Style.accentSoft
-                                ImIcon {
-                                    anchors.centerIn: parent
-                                    name: "download"
-                                    color: Style.accentText
-                                    size: Style.scaled(18)
-                                }
+                                implicitWidth: 1
+                                implicitHeight: Style.scaled(72)
+                                color: Style.inputBorder
                             }
-
                             ColumnLayout {
                                 Layout.fillWidth: true
-                                spacing: Style.spacingXXSmall
-
-                                Text {
-                                    id: assetLabel
-                                    Layout.fillWidth: true
-                                    // Show the real asset name: it may be compressed
-                                    // (.installer.raw.zst) rather than a plain .raw.
-                                    text: {
-                                        if (!assetPreview.visible) return ""
-                                        var fileName = releaseFetcher.assetFileName(assetPreview.v, assetPreview.a, assetPreview.h, assetPreview.p)
-                                        if (fileName.length === 0) {
-                                            var ext = releaseFetcher.isIsoAsset(assetPreview.v, assetPreview.a, assetPreview.h, assetPreview.p)
-                                                      ? "installer.iso" : "installer.raw"
-                                            fileName = assetPreview.a + "." + assetPreview.h + "." + assetPreview.p + "." + ext
-                                        }
-                                        return fileName
-                                    }
-                                    font.family: Style.fontFamilyMono
-                                    font.pointSize: Style.fontSizeDescription
-                                    color: Style.text
-                                    elide: Text.ElideMiddle
-                                    Accessible.name: qsTr("Will download: %1").arg(text)
+                                spacing: Style.scaled(17)
+                                SizeRow {
+                                    iconName: "download"
+                                    label: qsTr("Download size")
+                                    value: root.sizeLabel(root.wizardContainer.eveDownloadSize)
                                 }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: {
-                                        if (!assetPreview.visible) return ""
-                                        var sz = releaseFetcher.downloadSize(assetPreview.v, assetPreview.a, assetPreview.h, assetPreview.p)
-                                        var t = sz > 0 ? qsTr("%1 GB download").arg((sz / (1024*1024*1024)).toFixed(2))
-                                                       : qsTr("Download")
-                                        // The FR201 lines use the generic image: say what is done to it
-                                        if (assetPreview.choice && assetPreview.choice.hardware === "fr201")
-                                            t += " · " + qsTr("set up for the FR201")
-                                        else if (assetPreview.choice && assetPreview.choice.hardware === "fr201-nvme")
-                                            t += " · " + qsTr("set up for the FR201 without eMMC")
-                                        return t
-                                    }
-                                    font.family: Style.fontFamily
-                                    font.pointSize: Style.fontSizeDescription
-                                    color: Style.muted
-                                    elide: Text.ElideRight
-                                }
-                            }
-
-                            // Compressed images unpack to much more than the
-                            // download: say how large a drive is needed.
-                            ImPill {
-                                kind: "info"
-                                visible: text.length > 0
-                                text: {
-                                    var onDrive = root.wizardContainer.eveImageSize
-                                    if (root.wizardContainer.eveIsCompressedImage && onDrive > 0)
-                                        return qsTr("Needs a drive of at least %1").arg(root.imageWriter.formatSize(onDrive))
-                                    if (releaseFetcher.probingImageSize)
-                                        return qsTr("Checking the image size…")
-                                    return ""
+                                SizeRow {
+                                    iconName: "drive"
+                                    label: qsTr("Minimum drive size")
+                                    value: releaseFetcher.probingImageSize ? qsTr("Checking…")
+                                         : root.sizeLabel(root.wizardContainer.eveImageSize)
                                 }
                             }
                         }
                     }
 
-                    // No-asset warning
+                    RowLayout {
+                        id: selectors
+                        Layout.fillWidth: true
+                        Layout.topMargin: root.compact ? Style.spacingXSmall : Style.spacingSmallPlus
+                        visible: archCombo.count > 1 || hvCombo.count > 1 || platformCombo.count > 1
+                        spacing: Style.spacingMedium
+
+                        component SelectorField: ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 100
+                            spacing: Style.spacingTiny
+                        }
+
+                        SelectorField {
+                            visible: archCombo.count > 1
+                            WizardFormLabel {
+                                text: qsTr("Architecture")
+                                font.weight: Style.fontWeightMedium
+                                font.pointSize: 13 * Style.fontScale
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                            ImComboBox {
+                                id: archCombo
+                                implicitHeight: Style.scaled(45)
+                                fieldColor: Style.surface
+                                Layout.fillWidth: true
+                                model: root.archModel
+                                enabled: !releaseFetcher.loading && count > 0
+                                displayText: currentIndex >= 0 ? currentText : qsTr("—")
+                                Accessible.name: qsTr("Architecture")
+                                onCurrentIndexChanged: root._refreshHvModel()
+                            }
+                        }
+
+                        SelectorField {
+                            visible: hvCombo.count > 1
+                            WizardFormLabel {
+                                text: qsTr("Hypervisor")
+                                font.weight: Style.fontWeightMedium
+                                font.pointSize: 13 * Style.fontScale
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                            ImComboBox {
+                                id: hvCombo
+                                implicitHeight: Style.scaled(45)
+                                fieldColor: Style.surface
+                                Layout.fillWidth: true
+                                model: root.hvModel.map(h => h.toUpperCase())
+                                enabled: !releaseFetcher.loading && count > 0
+                                displayText: currentIndex >= 0 ? currentText.toUpperCase() : qsTr("—")
+                                Accessible.name: qsTr("Hypervisor")
+                                onCurrentIndexChanged: root._refreshPlatformModel()
+                            }
+                        }
+
+                        SelectorField {
+                            visible: platformCombo.count > 1
+                            Layout.preferredWidth: 158
+                            WizardFormLabel {
+                                text: qsTr("Platform")
+                                font.weight: Style.fontWeightMedium
+                                font.pointSize: 13 * Style.fontScale
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                            ImComboBox {
+                                id: platformCombo
+                                minimumPopupWidth: Style.scaled(286)
+                                implicitHeight: Style.scaled(45)
+                                fieldColor: Style.surface
+                                Layout.fillWidth: true
+                                model: root.platformModel.map(p => p === "generic" ? qsTr("Generic") : p)
+                                enabled: !releaseFetcher.loading && count > 0
+                                displayText: currentIndex >= 0 ? currentText : qsTr("—")
+                                Accessible.name: qsTr("Platform")
+                                onCurrentIndexChanged: root._scheduleSync()
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        id: assetPreview
+                        Layout.fillWidth: true
+                        Layout.topMargin: Style.spacingTiny
+                        spacing: Style.spacingTiny
+                        visible: !releaseFetcher.loading
+                                 && versionCombo.currentIndex >= 0
+                                 && archCombo.currentIndex >= 0
+                                 && hvCombo.currentIndex >= 0
+                                 && platformCombo.currentIndex >= 0
+                                 && root.platformModel.length > 0
+
+                        readonly property string v: visible ? (releaseFetcher.versions[versionCombo.currentIndex] || "") : ""
+                        readonly property string a: visible ? (root.archModel[archCombo.currentIndex] || "") : ""
+                        readonly property string h: visible ? (root.hvModel[hvCombo.currentIndex] || "") : ""
+                        readonly property var choice: visible ? root._choice() : null
+                        readonly property string p: choice ? choice.platform : ""
+
+                        ImIcon { name: "file"; color: Style.muted; size: Style.scaled(16) }
+                        Text {
+                            Layout.fillWidth: true
+                            text: {
+                                if (!assetPreview.visible) return ""
+                                var fileName = releaseFetcher.assetFileName(assetPreview.v, assetPreview.a, assetPreview.h, assetPreview.p)
+                                if (fileName.length === 0) {
+                                    var ext = releaseFetcher.isIsoAsset(assetPreview.v, assetPreview.a, assetPreview.h, assetPreview.p)
+                                              ? "installer.iso" : "installer.raw"
+                                    fileName = assetPreview.a + "." + assetPreview.h + "." + assetPreview.p + "." + ext
+                                }
+                                return fileName
+                            }
+                            font.family: Style.fontFamilyMono
+                            font.pixelSize: Style.scaled(13)
+                            color: Style.muted
+                            elide: Text.ElideMiddle
+                            Accessible.name: qsTr("Will download: %1").arg(text)
+                        }
+                    }
+                    WizardDescriptionText {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        visible: assetPreview.visible && text.length > 0
+                        text: {
+                            if (!assetPreview.choice) return ""
+                            if (assetPreview.choice.hardware)
+                                return qsTr("ZFlash applies the %1 boot settings to the generic image.").arg(assetPreview.choice.label)
+                            if (root.archModel.includes("amd64") && root.archModel.includes("arm64"))
+                                return qsTr("Choose for the target device. Use amd64 for Intel or AMD PCs and arm64 for 64-bit ARM boards.")
+                            return platformCombo.count > 1 ? qsTr("Available platforms depend on the release and hypervisor.") : ""
+                        }
+                    }
+
                     ImBanner {
                         id: noAssetWarning
                         Layout.fillWidth: true
@@ -516,36 +585,48 @@ WizardStepBase {
 
                     ImCard {
                         Layout.fillWidth: true
-                        spacing: Style.spacingSmall
-
-                        WizardFormLabel {
-                            text: qsTr("Image file")
-                            font.weight: Style.fontWeightMedium
+                        padding: Style.spacingExtraLarge
+                        spacing: Style.spacingMedium
+                        ImIcon {
+                            Layout.alignment: Qt.AlignHCenter
+                            name: "folder"
+                            size: Style.scaled(36)
+                            color: Style.accentText
                         }
-
-                        RowLayout {
+                        Text {
                             Layout.fillWidth: true
-                            spacing: Style.spacingSmall
-
-                            ImTextField {
-                                id: localPathField
-                                Layout.fillWidth: true
-                                placeholderText: qsTr("Path to a .raw, .raw.zst or .iso image file…")
-                                readOnly: true
-                                text: root.wizardContainer.eveLocalImagePath
-                            }
-
-                            ImButton {
-                                text: qsTr("Browse…")
-                                onClicked: localFilePicker.open()
-                            }
+                            horizontalAlignment: Text.AlignHCenter
+                            text: localPathField.text.length ? localPathField.text.split("/").pop() : qsTr("Choose a local image")
+                            textFormat: Text.PlainText
+                            font.family: Style.fontFamily
+                            font.pixelSize: Style.scaled(21)
+                            font.weight: Style.fontWeightSemiBold
+                            color: Style.text
+                            elide: Text.ElideMiddle
                         }
-
+                        ImTextField {
+                            id: localPathField
+                            visible: text.length > 0
+                            Layout.fillWidth: true
+                            readOnly: true
+                            text: root.wizardContainer.eveLocalImagePath
+                            Accessible.name: qsTr("Image file")
+                        }
                         WizardDescriptionText {
-                            text: qsTr("Select an EVE-OS installer image you already have: a raw image (.raw, .img, .raw.zst) "
-                                       + "or an installer ISO (.iso). This is also how you write an image saved earlier with this app.")
                             Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
+                            horizontalAlignment: Text.AlignHCenter
+                            text: qsTr("RAW, IMG, RAW.ZST or ISO")
+                        }
+                        ImButton {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.preferredHeight: Style.scaled(44)
+                            font.capitalization: Font.MixedCase
+                            leftPadding: Style.spacingLarge
+                            rightPadding: Style.spacingLarge
+                            topInset: 0
+                            bottomInset: 0
+                            text: localPathField.text.length ? qsTr("Choose a different file") : qsTr("Choose a file")
+                            onClicked: localFilePicker.open()
                         }
                     }
 
@@ -563,7 +644,7 @@ WizardStepBase {
         title: qsTr("Select EVE-OS installer image")
         nameFilters: ["EVE-OS installer images (*.raw *.img *.raw.zst *.iso)", "Raw disk images (*.raw *.img *.raw.zst)", "ISO images (*.iso)", "All files (*)"]
         onAccepted: {
-            var path = selectedFile.toString().replace(/^(file:\/{2,3})/, "")
+            var path = root.imageWriter.localFilePath(selectedFile)
             root.wizardContainer.eveLocalImagePath = path
             root.wizardContainer.useLocalImage = true
             root.wizardContainer.eveIsIsoImage = path.toLowerCase().endsWith(".iso")
@@ -574,6 +655,7 @@ WizardStepBase {
     Component.onCompleted: {
         // Releases loaded earlier are still listed when the step is opened
         // again: show the version that was chosen
+        tabBar.currentIndex = root.wizardContainer.useLocalImage ? 1 : 0
         var saved = root.wizardContainer.eveVersion
         var idx = saved.length > 0 ? releaseFetcher.versions.indexOf(saved) : -1
         if (idx >= 0 && versionCombo.currentIndex !== idx)

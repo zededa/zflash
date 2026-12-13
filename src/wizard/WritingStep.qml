@@ -24,52 +24,24 @@ WizardStepBase {
     // Saving to an image file instead of writing a drive: nothing is erased
     readonly property bool saving: wizardContainer.saveToFile
 
-    title: root.saving ? qsTr("Save image") : qsTr("Write image")
-    subtitle: {
-        if (root.isWriting) {
-            return root.saving ? qsTr("Saving in progress.")
-                               : qsTr("Writing in progress. Do not disconnect the storage device.")
-        } else if (root.isComplete) {
-            return root.saving ? qsTr("Save complete") : qsTr("Write complete")
-        } else {
-            return root.saving ? qsTr("Review your choices, then save the image file.")
-                               : qsTr("Review your choices, then write the image to the storage device.")
-        }
-    }
-    nextButtonText: {
-        if (root.isWriting) {
-            // Show specific cancel text based on write state
-            if (ImageWriterSingleton.writeState === ImageWriterSingleton.Verifying) {
-                return qsTr("Skip verification")
-            } else {
-                return root.saving ? qsTr("Cancel") : qsTr("Cancel write")
-            }
-        } else if (root.isComplete) {
-            return CommonStrings.continueText
-        } else {
-            return root.saving ? qsTr("Save") : qsTr("Write")
-        }
-    }
-    nextButtonAccessibleDescription: {
-        if (root.isWriting) {
-            if (ImageWriterSingleton.writeState === ImageWriterSingleton.Verifying) {
-                return qsTr("Skip verification and finish the write process")
-            } else {
-                return qsTr("Cancel the write operation and return to the summary")
-            }
-        } else if (root.isComplete) {
-            return qsTr("Continue to the completion screen")
-        } else {
-            return root.saving ? qsTr("Begin saving the image file.")
-                               : qsTr("Begin writing the image to the storage device. All existing data will be erased.")
-        }
-    }
-    backButtonAccessibleDescription: qsTr("Return to previous customization step")
-    // _srcReady is set true in Component.onCompleted after setSrc() — this makes the
-    // nextButtonEnabled binding re-evaluate once the image source is configured.
+    title: root.isWriting || root.isComplete ? "" : qsTr("Review your choices")
+    subtitle: root.isWriting || root.isComplete ? ""
+              : root.saving ? qsTr("Check the image and file format before you save.")
+                            : qsTr("Check the drive name and capacity before you flash.")
+    showForwardArrow: !root.isWriting && !root.isComplete
+    showNextButton: !root.isVerifying && !root.isFinalising
+    nextButtonText: root.isCancelling ? qsTr("Cancelling…")
+                  : root.isWriting ? (root.saving ? qsTr("Cancel") : qsTr("Cancel write"))
+                  : root.hasFailed ? qsTr("Try again")
+                  : root.saving ? qsTr("Save file") : qsTr("Flash drive")
+    nextButtonAccessibleDescription: root.isWriting ? qsTr("Stop the current write")
+        : root.saving ? qsTr("Save the image file")
+        : qsTr("Write the image to the selected drive and erase its data")
+    backButtonAccessibleDescription: qsTr("Return to configuration")
     property bool _srcReady: false
-    nextButtonEnabled: root.isWriting || root.isComplete || (root.hasFailed ? false : (!beginWriteDelay.running && root._srcReady && imageWriter.readyToWrite()))
-    showBackButton: true
+    nextButtonEnabled: !root.isCancelling && !root.isComplete && !beginWriteDelay.running &&
+                       (root.isWriting || (root._srcReady && imageWriter.readyToWrite()))
+    showBackButton: !root.isWriting
 
     readonly property bool isWriting: {
         var s = ImageWriterSingleton.writeState
@@ -84,24 +56,26 @@ WizardStepBase {
     readonly property bool hasFailed: imageWriter.writeState === ImageWriter.Failed ||
                                       imageWriter.writeState === ImageWriter.Cancelled
     property string errorMessage: ""
+    readonly property bool cancelled: imageWriter.writeState === ImageWriter.Cancelled
+    property bool skipRequested: false
     property string bottleneckStatus: ""
     property int writeThroughputKBps: 0
     property string operationWarning: ""  // Non-fatal warning message (e.g., sync fallback)
     property bool isIndeterminateProgress: false  // True when we can't determine accurate progress (e.g., gz files >4GB)
 
     // Disable back while writing (but allow back after failure so user can retry)
-    backButtonEnabled: !root.isWriting
+    backButtonEnabled: !root.isWriting && !beginWriteDelay.running
 
-    // The red outline is for stopping a write, not for skipping verification
+    // Keep the skip action away from the Cancel button.
     nextButtonDanger: root.isWriting && !root.isVerifying
 
-    // Progress shown in the card: percentage (-1 = not known) and a line of detail
+    // Progress: percentage (-1 = not known) and a line of detail
     property real progressPercent: -1
     readonly property string phaseLabel: root.hasFailed ? qsTr("Failed")
                                        : root.isCancelling ? qsTr("Cancelling")
                                        : root.isFinalising ? qsTr("Finishing")
                                        : root.isVerifying ? qsTr("Verifying")
-                                       : imageWriter.writeState === ImageWriter.Writing ? qsTr("Writing")
+                                       : imageWriter.writeState === ImageWriter.Writing ? (root.saving ? qsTr("Saving image") : qsTr("Flashing drive"))
                                        : qsTr("Preparing")
 
     function showWriteProgress(now, total) {
@@ -135,223 +109,335 @@ WizardStepBase {
         root.progressPercent = 100
     }
 
-    component CardHeading: Text {
-        font.family: Style.fontFamily
-        font.pointSize: Style.fontSizeCaption
-        font.weight: Style.fontWeightSemiBold
-        font.letterSpacing: 1.1
-        font.capitalization: Font.AllUppercase
-        color: Style.muted
-    }
+    readonly property string destination: root.saving ? wizardContainer.saveFilePath
+                                                      : wizardContainer.selectedStorageName || CommonStrings.noStorageSelected
+    readonly property string destinationDetail: root.saving ? "" : wizardContainer.selectedStorageDetail
 
-    component SummaryLabel: Text {
-        font.pointSize: Style.fontSizeFormLabel
-        font.family: Style.fontFamily
-        color: Style.muted
-        Layout.alignment: Qt.AlignTop
-        Accessible.role: Accessible.StaticText
-        Accessible.focusable: root.imageWriter ? root.imageWriter.isScreenReaderActive() : false
-        focusPolicy: (root.imageWriter && root.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
-        activeFocusOnTab: root.imageWriter ? root.imageWriter.isScreenReaderActive() : false
-    }
+    component ReviewRow: ColumnLayout {
+        id: row
+        required property string label
+        required property string value
+        required property string iconName
+        property string detail: ""
+        property alias editButton: editButton
+        signal editRequested()
+        Layout.fillWidth: true
+        spacing: 0
 
-    // Content
-    content: [
-    ColumnLayout {
-        anchors.fill: parent
-        spacing: Style.spacingSmallPlus
-
-        // Summary: stays visible while writing, so it is always clear what goes where
-        ImCard {
-            id: summaryLayout
+        RowLayout {
             Layout.fillWidth: true
-            padding: 0
-            spacing: 0
-
-            CardHeading {
-                id: summaryHeading
-                text: qsTr("Summary")
-                Layout.leftMargin: Style.cardPadding
-                Layout.topMargin: Style.spacingSmallPlus
-                Layout.bottomMargin: Style.spacingSmallPlus
-                Accessible.role: Accessible.Heading
-                Accessible.name: text
-                Accessible.focusable: root.imageWriter ? root.imageWriter.isScreenReaderActive() : false
-                focusPolicy: (root.imageWriter && root.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
-                activeFocusOnTab: root.imageWriter ? root.imageWriter.isScreenReaderActive() : false
-            }
-
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Style.border }
-
-            GridLayout {
-                id: summaryGrid
-                Layout.fillWidth: true
-                Layout.margins: Style.cardPadding
-                Layout.topMargin: Style.spacingSmallPlus
-                Layout.bottomMargin: Style.spacingSmallPlus
-                columns: 2
-                columnSpacing: Style.formColumnSpacing
-                rowSpacing: Style.spacingTiny
-
-                SummaryLabel {
-                    id: osLabel
-                    text: qsTr("Image")
-                    Layout.preferredWidth: Style.scaled(110)
-                    Accessible.name: text + ": " + (wizardContainer.selectedOsName || CommonStrings.noImageSelected)
-                }
-
-                MarqueeText {
-                    id: osValue
-                    text: wizardContainer.selectedOsName || CommonStrings.noImageSelected
-                    font.pointSize: Style.fontSizeFormLabel
-                    font.family: Style.fontFamily
-                    color: Style.text
-                    Layout.fillWidth: true
-                    Accessible.ignored: true  // Read as part of the label
-                }
-
-                SummaryLabel {
-                    id: storageLabel
-                    text: root.saving ? qsTr("Save to") : qsTr("Storage")
-                    Accessible.name: text + ": " + storageValue.text
-                }
-
-                MarqueeText {
-                    id: storageValue
-                    text: root.saving ? wizardContainer.saveFilePath
-                                      : (wizardContainer.selectedStorageName || CommonStrings.noStorageSelected)
-                    font.pointSize: Style.fontSizeFormLabel
-                    font.family: Style.fontFamily
-                    color: Style.text
-                    Layout.fillWidth: true
-                    Accessible.ignored: true  // Read as part of the label
-                }
-
-                SummaryLabel {
-                    id: configLabel
-                    text: qsTr("Configuration")
-                    Accessible.name: text + ": " + configValue.text
-                }
-
-                Text {
-                    id: configValue
-                    text: root.wizardContainer.eveConfigSummary()
-                    font.pointSize: Style.fontSizeFormLabel
-                    font.family: Style.fontFamily
-                    color: Style.text
-                    wrapMode: Text.WordWrap
-                    maximumLineCount: 6
-                    elide: Text.ElideRight
-                    Layout.fillWidth: true
-                    Accessible.ignored: true  // Read as part of the label
-                }
-            }
-        }
-
-        // What happens next, before the write starts
-        ImBanner {
-            Layout.fillWidth: true
-            kind: "neutral"
-            visible: !root.isWriting && !root.isComplete && !root.hasFailed
-            text: root.saving ? qsTr("Nothing is erased. A file of the same name is replaced.")
-                              : qsTr("Writing erases everything on the storage device.")
-        }
-
-        // For people who take the ISO to a network boot server: what carries
-        // over, what is set there, and the one thing that gets replaced. Only
-        // when an installer ISO is saved as a file, never when writing a drive.
-        ImCard {
-            Layout.fillWidth: true
-            padding: Style.spacingSmallPlus
-            spacing: Style.spacingXSmall
-            visible: root.saving && root.wizardContainer.eveIsIsoImage
-                     && root.wizardContainer.saveVariant !== "nettar"
-                     && !root.isWriting && !root.isComplete && !root.hasFailed
-
-            Text {
-                text: qsTr("With EVE Netboot Installer")
-                font.family: Style.fontFamily
-                font.pointSize: Style.fontSizeDescription
-                font.weight: Style.fontWeightSemiBold
-                color: Style.text
-                Layout.fillWidth: true
-                Accessible.role: Accessible.Heading
-            }
-            Repeater {
-                model: [
-                    { icon: "check", tone: "ok",
-                      text: qsTr("Carried over: everything under Configuration, including proxy and inspection certificates.") },
-                    { icon: "sliders", tone: "muted",
-                      text: qsTr("Set in its boot menu: disks, soft serial, console and reboot. An ISO cannot hold these.") },
-                    { icon: "alert", tone: "warn",
-                      text: qsTr("Leave its Controller setting empty: a value there replaces the controller set here.") }
-                ]
-                RowLayout {
-                    id: netbootLine
-                    required property var modelData
-                    Layout.fillWidth: true
-                    spacing: Style.spacingSmall
-                    ImIcon {
-                        name: netbootLine.modelData.icon
-                        size: Style.scaled(15)
-                        color: netbootLine.modelData.tone === "ok" ? Style.ok
-                             : netbootLine.modelData.tone === "warn" ? Style.warn : Style.muted
-                        Layout.alignment: Qt.AlignTop
-                        Layout.topMargin: Style.scaled(1)
-                    }
-                    Text {
-                        text: netbootLine.modelData.text
-                        font.family: Style.fontFamily
-                        font.pointSize: Style.fontSizeDescription
-                        color: Style.text
-                        wrapMode: Text.WordWrap
-                        Layout.fillWidth: true
-                    }
-                }
-            }
-        }
-
-        // Progress card
-        ImCard {
-            id: progressLayout
-            Layout.fillWidth: true
+            Layout.minimumHeight: Style.scaled(94)
+            Layout.topMargin: Style.spacingXXSmall
+            Layout.bottomMargin: Style.spacingXXSmall
             spacing: Style.spacingSmallPlus
-            visible: root.isWriting || root.isComplete
+
+            Rectangle {
+                implicitWidth: Style.scaled(38)
+                implicitHeight: implicitWidth
+                radius: Style.controlBorderRadius
+                color: Style.surface2
+                ImIcon {
+                    anchors.centerIn: parent
+                    name: row.iconName
+                    color: Style.muted
+                    size: Style.scaled(19)
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Style.spacingXXSmall
+                Text {
+                    text: row.label
+                    color: Style.muted
+                    font.family: Style.fontFamily
+                    font.pointSize: Style.fontSizeDescription
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: row.value
+                    textFormat: Text.PlainText
+                    color: Style.text
+                    font.family: Style.fontFamily
+                    font.pointSize: Style.fontSizeSm
+                    font.weight: Style.fontWeightSemiBold
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: row.detail.length > 0
+                    text: row.detail
+                    textFormat: Text.PlainText
+                    color: Style.muted
+                    font.family: Style.fontFamily
+                    font.pointSize: Style.fontSizeDescription
+                    wrapMode: Text.Wrap
+                }
+            }
+            ImButton {
+                id: editButton
+                text: qsTr("Edit")
+                implicitWidth: implicitContentWidth + Style.spacingSmallPlus
+                Accessible.name: qsTr("Edit %1").arg(row.label)
+                accessibleDescription: row.value + " " + row.detail
+                leftPadding: 0
+                rightPadding: 0
+                background: Rectangle {
+                    radius: Style.controlBorderRadius
+                    color: editButton.hovered || editButton.visualFocus ? Style.accentSoft : "transparent"
+                }
+                contentItem: Text {
+                    text: editButton.text
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    color: Style.accentText
+                    font: editButton.font
+                }
+                onClicked: row.editRequested()
+            }
+        }
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Style.border }
+    }
+
+    content: [
+    Flickable {
+        id: reviewScroll
+        anchors.fill: parent
+        clip: true
+        contentWidth: width
+        contentHeight: Math.max(height, reviewContent.implicitHeight)
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ImScrollBar { policy: ScrollBar.AsNeeded }
+
+        ColumnLayout {
+            id: reviewContent
+            width: reviewScroll.width - (reviewScroll.contentHeight > reviewScroll.height ? Style.scrollBarWidth + Style.spacingTiny : 0)
+            y: progressLayout.visible ? Math.max(0, (reviewScroll.height - implicitHeight) / 2) : 0
+            spacing: Style.spacingMedium
+
+            ColumnLayout {
+                id: summaryLayout
+                Layout.fillWidth: true
+                spacing: 0
+                visible: !root.isWriting && !root.isComplete
+                enabled: !beginWriteDelay.running
+
+                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Style.border }
+
+                ReviewRow {
+                    id: osLabel
+                    label: qsTr("Image")
+                    iconName: "file"
+                    readonly property var nameParts: root.wizardContainer.useLocalImage
+                                                     ? [root.wizardContainer.selectedOsName]
+                                                     : root.wizardContainer.selectedOsName.split(" · ")
+                    value: nameParts[0] || CommonStrings.noImageSelected
+                    detail: nameParts.slice(1).join(" · ")
+                    onEditRequested: root.wizardContainer.jumpToStep(root.wizardContainer.stepEveVersion)
+                }
+                ReviewRow {
+                    id: storageLabel
+                    label: qsTr("Destination")
+                    iconName: root.saving ? "folder" : "usb"
+                    value: root.destination
+                    detail: root.destinationDetail
+                    onEditRequested: root.wizardContainer.jumpToStep(root.wizardContainer.stepStorageSelection)
+                }
+                ReviewRow {
+                    id: configLabel
+                    label: qsTr("Configuration")
+                    iconName: "sliders"
+                    readonly property var settings: root.wizardContainer.eveConfigSummary().split(" · ")
+                    value: settings[0]
+                    detail: settings.slice(1).join(" · ")
+                    onEditRequested: root.wizardContainer.jumpToStep(root.wizardContainer.stepEveCustomization)
+                }
+            }
+
+            // What happens next, before the write starts
+            ImBanner {
+                Layout.fillWidth: true
+                kind: root.saving ? "info" : "err"
+                textFormat: Text.PlainText
+                visible: !root.isWriting && !root.isComplete && !root.hasFailed
+                text: root.saving ? qsTr("Saving replaces an existing file at this location.")
+                                  : qsTr("Flashing will erase %1 (%2).").arg(root.destination).arg(root.destinationDetail)
+            }
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Style.spacingMedium
+                visible: summaryLayout.visible && root.wizardContainer.targetDisks.length > 0
+                ImBanner {
+                    Layout.fillWidth: true
+                    kind: "warn"
+                    textFormat: Text.PlainText
+                    text: qsTr("When the installer boots, it will erase %1 on the target device.").arg(root.wizardContainer.targetDisks)
+                }
+                ImButton {
+                    id: editInstallation
+                    text: qsTr("Edit installation")
+                    enabled: !beginWriteDelay.running
+                    onClicked: root.wizardContainer.showInstallation()
+                }
+            }
 
-                ColumnLayout {
-                    spacing: Style.spacingXXSmall
+            // For people who take the ISO to a network boot server: what carries
+            // over, what is set there, and the one thing that gets replaced. Only
+            // when an installer ISO is saved as a file, never when writing a drive.
+            ImCard {
+                Layout.fillWidth: true
+                padding: Style.spacingSmallPlus
+                spacing: Style.spacingXSmall
+                visible: root.saving && root.wizardContainer.eveIsIsoImage
+                         && root.wizardContainer.saveVariant !== "nettar"
+                         && !root.isWriting && !root.isComplete && !root.hasFailed
 
-                    CardHeading { text: root.phaseLabel }
+                Text {
+                    text: qsTr("With EVE Netboot Installer")
+                    font.family: Style.fontFamily
+                    font.pointSize: Style.fontSizeDescription
+                    font.weight: Style.fontWeightSemiBold
+                    color: Style.text
+                    Layout.fillWidth: true
+                    Accessible.role: Accessible.Heading
+                }
+                Repeater {
+                    model: [
+                        { tone: "ok",
+                          text: qsTr("Carried over: everything under Configuration, including proxy and inspection certificates.") },
+                        { tone: "muted",
+                          text: qsTr("Set in its boot menu: disks, soft serial, console and reboot. An ISO cannot hold these.") },
+                        { tone: "warn",
+                          text: qsTr("Leave its Controller setting empty: a value there replaces the controller set here.") }
+                    ]
+                    RowLayout {
+                        id: netbootLine
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: Style.spacingSmall
+                        // A text marker clips with its line on the software renderer.
+                        Text {
+                            text: netbootLine.modelData.tone === "ok" ? "✓"
+                                : netbootLine.modelData.tone === "warn" ? "!" : "•"
+                            Layout.preferredWidth: Style.scaled(15)
+                            Layout.alignment: Qt.AlignTop
+                            horizontalAlignment: Text.AlignHCenter
+                            font.pixelSize: Style.scaled(14)
+                            font.weight: Style.fontWeightSemiBold
+                            color: netbootLine.modelData.tone === "ok" ? Style.ok
+                                 : netbootLine.modelData.tone === "warn" ? Style.warn : Style.muted
+                            Accessible.ignored: true
+                        }
+                        Text {
+                            text: netbootLine.modelData.text
+                            font.family: Style.fontFamily
+                            font.pointSize: Style.fontSizeDescription
+                            color: Style.text
+                            wrapMode: Text.WordWrap
+                            Layout.fillWidth: true
+                        }
+                    }
+                }
+            }
+
+            ColumnLayout {
+                id: progressLayout
+                Layout.fillWidth: true
+                Layout.maximumWidth: Style.scaled(490)
+                Layout.alignment: Qt.AlignHCenter
+                spacing: Style.spacingSmallPlus
+                visible: root.isWriting || root.isComplete
+
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: root.isComplete ? (root.saving ? qsTr("Save complete") : qsTr("Write complete")) : root.phaseLabel
+                    font.family: Style.fontFamily
+                    font.pixelSize: Style.scaled(30)
+                    font.weight: Style.fontWeightSemiBold
+                    font.letterSpacing: -0.8
+                    color: Style.text
+                    Accessible.role: Accessible.Heading
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: root.destination + (root.destinationDetail ? " · " + root.destinationDetail : "")
+                    textFormat: Text.PlainText
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    color: Style.muted
+                    font.family: Style.fontFamily
+                    font.pointSize: Style.fontSizeSm
+                }
+
+                RowLayout {
+                    visible: root.isWriting
+                    Layout.fillWidth: true
+                    Layout.topMargin: Style.spacingMedium
+                    spacing: Style.spacingSmallPlus
+
+                    ImProgressBar {
+                        id: progressBar
+                        Layout.fillWidth: true
+                        value: 0
+                        from: 0
+                        to: 100
+                        indeterminate: (root.isIndeterminateProgress && !root.isVerifying && !root.isFinalising)
+                                       || imageWriter.writeState === ImageWriter.Preparing
+                                       || root.isCancelling
+                        fillColor: root.isVerifying ? Style.progressBarVerifyForegroundColor : Style.progressBarWritingForegroundColor
+                        visible: root.isWriting
+                        Accessible.role: Accessible.ProgressBar
+                        Accessible.name: qsTr("Write progress")
+                        Accessible.description: progressText.text
+                    }
 
                     Text {
                         id: percentText
-                        // No number while the size is unknown or nothing is being counted
                         visible: root.progressPercent >= 0 && !progressBar.indeterminate
                         text: qsTr("%1%").arg(Math.round(root.progressPercent))
                         font.family: Style.fontFamily
-                        font.pointSize: Math.round(Style.fontSizeTitle * 1.35)
+                        font.pointSize: Style.fontSizeMd
                         font.weight: Style.fontWeightSemiBold
-                        font.letterSpacing: -0.6
                         color: Style.text
                         Accessible.ignored: true
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: Style.spacingTiny
+                    visible: root.isWriting && !root.isCancelling && !root.isFinalising
+                    Repeater {
+                        model: [qsTr("Prepare"), root.saving ? qsTr("Save") : qsTr("Flash"), qsTr("Verify")]
+                        Text {
+                            required property int index
+                            required property string modelData
+                            readonly property bool current: index === (root.isVerifying ? 2
+                                                                  : root.imageWriter.writeState === ImageWriter.Preparing ? 0 : 1)
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            horizontalAlignment: index === 0 ? Text.AlignLeft : index === 1 ? Text.AlignHCenter : Text.AlignRight
+                            text: modelData
+                            font.family: Style.fontFamily
+                            font.pointSize: Style.fontSizeDescription
+                            font.weight: current ? Style.fontWeightSemiBold : Style.fontWeightMedium
+                            color: current ? Style.accentText : Style.muted
+                            Accessible.ignored: true
+                        }
                     }
                 }
 
                 Text {
                     id: progressText
                     text: qsTr("Starting write process...")
-                    font.pointSize: Style.fontSizeFormLabel
+                    font.pointSize: Style.fontSizeDescription
                     font.family: Style.fontFamily
                     font.weight: Style.fontWeightMedium
-                    color: Style.text
+                    color: Style.muted
                     Layout.fillWidth: true
-                    Layout.alignment: Qt.AlignBottom
+                    Layout.alignment: Qt.AlignHCenter
                     Layout.bottomMargin: Style.spacingXSmall
-                    horizontalAlignment: Text.AlignRight
+                    horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                     Accessible.role: Accessible.StatusBar
                     Accessible.name: root.phaseLabel + (percentText.visible ? " " + percentText.text : "") + ". " + text
@@ -359,167 +445,127 @@ WizardStepBase {
                     focusPolicy: (root.imageWriter && root.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
                     activeFocusOnTab: root.imageWriter ? root.imageWriter.isScreenReaderActive() : false
                 }
-            }
 
-            ImProgressBar {
-                id: progressBar
-                objectName: "writeProgressBar"
-                Layout.fillWidth: true
-                value: 0
-                from: 0
-                to: 100
-                indeterminate: (root.isIndeterminateProgress && !root.isVerifying && !root.isFinalising)
-                               || imageWriter.writeState === ImageWriter.Preparing
-                               || root.isCancelling
-                fillColor: root.isVerifying ? Style.progressBarVerifyForegroundColor : Style.progressBarWritingForegroundColor
-                visible: root.isWriting
-                Accessible.role: Accessible.ProgressBar
-                Accessible.name: qsTr("Write progress")
-                // The description is the only place the figure can go: the
-                // attached Accessible object carries no value, minimum or
-                // maximum in Qt 6.11, so the role is all a reader gets from
-                // the bar itself. Navigating to it reads the percentage from
-                // here; hearing it without navigating is what the
-                // announcements below are for.
-                Accessible.description: progressText.text
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Style.spacingTiny
-                visible: root.isWriting
-
-                // The stages of a write; the current one is highlighted
-                ImPill {
-                    text: qsTr("1 Write")
-                    readonly property bool done: root.isVerifying || root.isFinalising
-                    kind: done ? "ok" : (imageWriter.writeState === ImageWriter.Writing || imageWriter.writeState === ImageWriter.Preparing) ? "neutral" : "plain"
-                    iconName: done ? "check" : ""
-                }
-                ImPill {
-                    text: qsTr("2 Verify")
-                    readonly property bool done: root.isFinalising
-                    kind: done ? "ok" : root.isVerifying ? "neutral" : "plain"
-                    iconName: done ? "check" : ""
-                }
-                ImPill {
-                    text: qsTr("3 Finish")
-                    kind: root.isFinalising ? "neutral" : "plain"
+                Text {
+                    Layout.fillWidth: true
+                    visible: !root.saving && root.isWriting
+                    text: qsTr("Do not disconnect the storage device.")
+                    horizontalAlignment: Text.AlignHCenter
+                    color: Style.muted
+                    font.family: Style.fontFamily
+                    font.pointSize: Style.fontSizeDescription
+                    wrapMode: Text.WordWrap
                 }
 
-                // Bottleneck status indicator - shows what's limiting progress
+                ImButton {
+                    id: skipButton
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: root.isVerifying
+                    enabled: !root.skipRequested
+                    text: qsTr("Skip verification")
+                    accessibleDescription: qsTr("Finish without checking the written image")
+                    onClicked: {
+                        root.skipRequested = true
+                        root.imageWriter.skipCurrentVerification()
+                    }
+                }
+
                 Text {
                     id: bottleneckText
-                    text: {
-                        if (root.bottleneckStatus !== "") {
-                            if (root.writeThroughputKBps > 0) {
-                                return root.bottleneckStatus + " (" + Math.round(root.writeThroughputKBps / 1024) + " MB/s)"
-                            }
-                            return root.bottleneckStatus
-                        }
-                        return ""
-                    }
+                    text: root.writeThroughputKBps > 0
+                          ? root.bottleneckStatus + " (" + Math.round(root.writeThroughputKBps / 1024) + " MB/s)"
+                          : root.bottleneckStatus
                     font.pointSize: Style.fontSizeDescription
                     font.family: Style.fontFamily
                     color: Style.muted
                     Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignRight
-                    elide: Text.ElideLeft
-                    visible: root.bottleneckStatus !== ""
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    visible: root.isWriting && root.bottleneckStatus !== ""
+                }
+
+                // Operation warning (e.g., sync fallback due to slow device)
+                ImBanner {
+                    id: operationWarningText
+                    Layout.fillWidth: true
+                    kind: "warn"
+                    text: root.operationWarning
+                    visible: root.isWriting && root.operationWarning !== ""
                 }
             }
 
-            // Operation warning (e.g., sync fallback due to slow device)
-            ImBanner {
-                id: operationWarningText
+            // Error box — shown when write fails so the message isn't lost
+            Rectangle {
+                id: errorBox
                 Layout.fillWidth: true
-                kind: "warn"
-                text: root.operationWarning
-                visible: root.isWriting && root.operationWarning !== ""
-            }
-        }
+                color: Style.errBg
+                border.color: Style.errBorder
+                border.width: 1
+                radius: Style.sectionBorderRadius
+                implicitHeight: errorColumn.implicitHeight + Style.cardPadding * 2
+                visible: root.hasFailed && root.errorMessage.length > 0
+                onVisibleChanged: if (visible) Qt.callLater(function() {
+                    reviewScroll.contentY = Math.max(0, reviewScroll.contentHeight - reviewScroll.height)
+                })
 
-        // Error box — shown when write fails so the message isn't lost
-        Rectangle {
-            id: errorBox
-            Layout.fillWidth: true
-            color: Style.errBg
-            border.color: Style.errBorder
-            border.width: 1
-            radius: Style.sectionBorderRadius
-            implicitHeight: errorColumn.implicitHeight + Style.cardPadding * 2
-            visible: root.hasFailed && root.errorMessage.length > 0
-
-            ColumnLayout {
-                id: errorColumn
-                anchors {
-                    left: parent.left; right: parent.right
-                    top: parent.top
-                    margins: Style.cardPadding
-                }
-                spacing: Style.spacingTiny
-
-                RowLayout {
+                ColumnLayout {
+                    id: errorColumn
+                    anchors {
+                        left: parent.left; right: parent.right
+                        top: parent.top
+                        margins: Style.cardPadding
+                    }
                     spacing: Style.spacingTiny
-                    ImIcon { name: "x-circle"; color: Style.err; size: Style.scaled(18) }
+
+                    RowLayout {
+                        spacing: Style.spacingTiny
+                        ImIcon { name: "x-circle"; color: Style.err; size: Style.scaled(18) }
+                        Text {
+                            text: root.cancelled ? qsTr("Write interrupted") : qsTr("Write failed")
+                            font.pointSize: Style.fontSizeFormLabel
+                            font.family: Style.fontFamily
+                            font.weight: Style.fontWeightSemiBold
+                            color: Style.err
+                            Layout.fillWidth: true
+                        }
+                    }
                     Text {
-                        text: qsTr("Write failed")
-                        font.pointSize: Style.fontSizeFormLabel
+                        text: root.errorMessage
+                        font.pointSize: Style.fontSizeDescription
                         font.family: Style.fontFamily
-                        font.weight: Style.fontWeightSemiBold
-                        color: Style.err
+                        color: Style.text
+                        linkColor: Style.accentText
                         Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        textFormat: Text.PlainText
+                    }
+                    Text {
+                        text: qsTr("Edit your choices above or try again.")
+                        font.pointSize: Style.fontSizeDescription
+                        font.family: Style.fontFamily
+                        color: Style.muted
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
                     }
                 }
-                Text {
-                    text: root.errorMessage
-                    font.pointSize: Style.fontSizeDescription
-                    font.family: Style.fontFamily
-                    color: Style.text
-                    linkColor: Style.accentText
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    textFormat: Text.StyledText
-                }
-                Text {
-                    text: qsTr("Press Back to return and try again.")
-                    font.pointSize: Style.fontSizeDescription
-                    font.family: Style.fontFamily
-                    color: Style.muted
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                }
             }
         }
-
-        Item { Layout.fillHeight: true }
     }
     ]
 
     // Handle next button clicks based on current state
     onNextClicked: {
         if (root.isWriting) {
-            // If we're in verification phase, skip verification and let write complete successfully
-            if (ImageWriterSingleton.writeState === ImageWriterSingleton.Verifying) {
-                ImageWriterSingleton.skipCurrentVerification()
-            } else {
-                // Cancel the actual write operation
-                progressText.text = qsTr("Stopping the write…")
+            if (!root.isVerifying && !root.isFinalising && !root.isCancelling)
                 imageWriter.cancelWrite()
-            }
-        } else if (!root.isComplete) {
-            // The confirmation is about erasing a drive; saving a file erases
-            // nothing. If warnings are disabled, skip it as well.
-            if (root.saving || wizardContainer.disableWarnings) {
-                beginWriteDelay.start()
-            } else {
-                // Open confirmation dialog before starting
-                confirmDialog.open()
-            }
-        } else {
-            // Writing is complete, advance to next step
-            wizardContainer.nextStep()
+            return
         }
+        if (root.isComplete || !wizardContainer.checkReview()) return
+        // Retry always reconfirms a drive after an interrupted write.
+        if (root.saving || (wizardContainer.disableWarnings && !root.hasFailed))
+            beginWriteDelay.start()
+        else
+            confirmDialog.open()
     }
 
     function onFinalizing() {
@@ -533,8 +579,7 @@ WizardStepBase {
         parent: root.Window.window ? root.Window.window.overlayRootItem : undefined
         anchors.centerIn: parent
 
-        // Override height with maximum constraint to prevent excessive height, but allow natural sizing
-        height: Math.min(400, contentLayout ? (contentLayout.implicitHeight + Style.cardPadding * 2) : 200)
+        width: Math.min(maxDialogWidth, Style.scaled(466))
 
         property bool allowAccept: false
         property int countdown: 2
@@ -554,8 +599,7 @@ WizardStepBase {
                 return []
             }, 0)
             registerFocusGroup("buttons", function(){ 
-                // Only include buttons when they're visible (after allowAccept becomes true)
-                return confirmDialog.allowAccept ? [cancelButton, acceptBtn] : []
+                return confirmDialog.allowAccept ? [cancelButton, acceptBtn] : [cancelButton]
             }, 1)
         }
 
@@ -582,19 +626,23 @@ WizardStepBase {
         // Dialog content - now using BaseDialog's contentLayout
         FocusableHeading {
             id: warningText
-            text: qsTr("You are about to ERASE all data on: %1").arg(root.wizardContainer.selectedStorageName || qsTr("the storage device"))
-            font.pointSize: Style.fontSizeHeading
+            text: qsTr("Erase %1?").arg(wizardContainer.selectedStorageName || qsTr("the storage device"))
+            textFormat: Text.PlainText
+            font.pointSize: Math.round(20 * Style.fontScale)
             font.family: Style.fontFamilyBold
             font.weight: Style.fontWeightSemiBold
-            color: Style.formLabelErrorColor
-            wrapMode: Text.WordWrap
+            color: Style.text
+            wrapMode: Text.Wrap
             Layout.fillWidth: true
             Accessible.ignored: false
         }
 
         FocusableText {
             id: permanentText
-            text: qsTr("This action is PERMANENT and CANNOT be undone.")
+            text: (root.destinationDetail ? root.destinationDetail + "\n\n" : "")
+                  + qsTr("Flashing this drive will permanently erase all its data. This cannot be undone.")
+                  + (wizardContainer.targetDisks.length ? "\n\n" + qsTr("When the installer boots, it will also erase %1 on the target device.").arg(wizardContainer.targetDisks) : "")
+            textFormat: Text.PlainText
             font.pointSize: Style.fontSizeFormLabel
             font.family: Style.fontFamilyBold
             color: Style.formLabelColor
@@ -603,31 +651,24 @@ WizardStepBase {
             Accessible.ignored: false
         }
 
-        Text {
-            id: waitText
-            textFormat: Text.PlainText
-            text: qsTr("Please wait... %1").arg(confirmDialog.countdown)
-            font.pointSize: Style.fontSizeFormLabel
-            font.family: Style.fontFamily
-            color: Style.textMetadataColor
-            horizontalAlignment: Text.AlignRight
-            Layout.fillWidth: true
-            Layout.topMargin: Style.spacingSmall
-            visible: !confirmDialog.allowAccept
-        }
-
         RowLayout {
             id: confirmButtonRow
             Layout.fillWidth: true
             Layout.topMargin: Style.spacingSmall
             spacing: Style.spacingMedium
-            visible: confirmDialog.allowAccept
             Item { Layout.fillWidth: true }
 
             ImButton {
                 id: cancelButton
                 objectName: "confirmWriteCancelButton"
                 text: CommonStrings.cancel
+                topInset: 0
+                bottomInset: 0
+                font.capitalization: Font.MixedCase
+                font.weight: Style.fontWeightSemiBold
+                leftPadding: Style.spacingMedium
+                rightPadding: Style.spacingMedium
+                Layout.preferredHeight: Style.scaled(44)
                 accessibleDescription: qsTr("Cancel and return to the write summary without erasing the storage device")
                 activeFocusOnTab: true
                 onClicked: confirmDialog.close()
@@ -635,8 +676,15 @@ WizardStepBase {
 
             ImButtonRed {
                 id: acceptBtn
-                objectName: "confirmWriteAcceptButton"
-                text: confirmDialog.allowAccept ? qsTr("I understand, erase and write") : qsTr("Please wait...")
+                text: confirmDialog.allowAccept ? qsTr("Erase and flash") : qsTr("Erase and flash (%1)").arg(confirmDialog.countdown)
+                destructive: true
+                topInset: 0
+                bottomInset: 0
+                font.capitalization: Font.MixedCase
+                font.weight: Style.fontWeightSemiBold
+                leftPadding: Style.spacingMedium
+                rightPadding: Style.spacingMedium
+                Layout.preferredHeight: Style.scaled(44)
                 accessibleDescription: qsTr("Confirm erasure and begin writing the image to the storage device")
                 enabled: confirmDialog.allowAccept
                 activeFocusOnTab: true
@@ -676,6 +724,11 @@ WizardStepBase {
         running: false
         repeat: false
         onTriggered: {
+            if (wizardContainer.currentStep !== wizardContainer.stepWriting || !wizardContainer.checkReview())
+                return
+            imageWriter.resetWriteState()
+            root.skipRequested = false
+            reviewScroll.contentY = 0
             // Ensure our window regains focus before elevating privileges
             root.forceActiveFocus()
             root.bottleneckStatus = ""
@@ -824,12 +877,10 @@ WizardStepBase {
             progressText.text = qsTr("Write failed")
         }
 
-        // The user cancelled the write: go back to the summary, ready to
-        // write again (this is what the Cancel button's description promises).
-        // Without this the step stayed on an empty progress view with the
-        // Write button disabled.
         function onCancelled() {
-            root.imageWriter.resetWriteState()
+            root.errorMessage = root.saving
+                    ? qsTr("The export stopped. Choose a destination or try again.")
+                    : qsTr("This drive may be incomplete. Flash it again before using it.")
         }
 
         function onFinalizing() {
@@ -856,12 +907,13 @@ WizardStepBase {
             root.overrunReported = false
     }
     onIsCompleteChanged: rebuildFocusOrder()
+    onIsVerifyingChanged: Qt.callLater(rebuildFocusOrder)
     
     Component.onCompleted: {
         // Configure image source and EVE config whenever this step is shown
         var cfg = root.wizardContainer
         if (cfg.useLocalImage && cfg.eveLocalImagePath.length > 0) {
-            root.imageWriter.setSrc("file://" + cfg.eveLocalImagePath)
+            root.imageWriter.setSrc(root.imageWriter.localFileUrl(cfg.eveLocalImagePath))
         } else if (cfg.eveDownloadUrl.length > 0) {
             // Use the URL, sizes and checksum resolved by EveVersionStep from the
             // EVE-OS release list. The download size is the size of the file. It only equals the size of
@@ -891,17 +943,7 @@ WizardStepBase {
 
         // Register summary section as first focus group
         registerFocusGroup("summary", function() {
-            var items = []
-            if (summaryLayout.visible) {
-                // Only include text labels when screen reader is active
-                if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
-                    items.push(summaryHeading)
-                    items.push(osLabel)
-                    items.push(storageLabel)
-                    items.push(configLabel)
-                }
-            }
-            return items
+            return summaryLayout.visible ? [osLabel.editButton, storageLabel.editButton, configLabel.editButton, editInstallation] : []
         }, 0)
         
         // Register progress section (when writing/complete)
@@ -912,6 +954,7 @@ WizardStepBase {
                 if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
                     items.push(progressText)
                 }
+                if (skipButton.visible) items.push(skipButton)
                 // Always include progress bar when visible (during writing)
                 if (progressBar.visible) {
                     items.push(progressBar)

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Raspberry Pi Imager (CLI)
-Comment=Raspberry Pi Imager command-line interface
+Name=ZFlash (CLI)
+Comment=ZFlash command-line interface
 Exec=rpi-imager-cli
 Icon=rpi-imager
 Categories=System;

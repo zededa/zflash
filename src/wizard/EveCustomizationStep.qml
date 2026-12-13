@@ -26,16 +26,24 @@ WizardStepBase {
     required property ImageWriter imageWriter
     required property var wizardContainer
 
-    title: qsTr("Device configuration")
-    subtitle: advanced ? qsTr("Optional. Open a section to change its settings.")
-                       : qsTr("Optional. Anything you leave empty uses the EVE-OS default.")
+    title: qsTr("Configure your device")
+    subtitle: !root.advanced && !root.cfg.wifiSsid && !root.cfg.wifiPassword &&
+              !root.cfg.proxyEnabled && !root.cfg.proxyInspects && !root.customController &&
+              root.wizardContainer.eveControllerChoice < 0 && !root.wizardContainer.eveAdvancedSettings().length
+              ? qsTr("To use the defaults, continue to Review choices.")
+              : qsTr("Customize how EVE-OS connects on first boot.")
+    showForwardArrow: true
+    nextButtonText: qsTr("Review choices")
 
     showBackButton: true
     showNextButton: true
     nextButtonEnabled: true
 
     readonly property var cfg: wizardContainer.eveConfig
-    readonly property bool advanced: wizardContainer.eveConfigMode === "advanced"
+    property bool revealAdvanced: false
+    readonly property bool advanced: revealAdvanced || wizardContainer.eveConfigMode === "advanced"
+    readonly property var controllers: wizardContainer.eveKnownControllers
+    readonly property bool customController: wizardContainer.eveControllerChoice === controllers.length
     // A bootstrap config from the controller replaces the network settings
     // An installer ISO takes the configuration, but not the installer options
     readonly property bool isIso: wizardContainer.eveIsIsoImage
@@ -62,14 +70,44 @@ WizardStepBase {
         root.configError = ""
     }
 
+    // The validator returns a stable field key, independent of translations.
+    // Reveal hidden controls without changing the saved Simple/Advanced preference.
+    function findControl(item, key) {
+        if (!item) return null
+        if (item.objectName === key) return item
+        for (var i = 0; i < item.children.length; ++i) {
+            var result = findControl(item.children[i], key)
+            if (result) return result
+        }
+        return null
+    }
+
+    function revealField(key) {
+        if (!key) return
+        if (!findControl(fields.item, key))
+            revealAdvanced = true
+        Qt.callLater(function() {
+            var section = findControl(fields.item, key.split(".")[0])
+            if (section) section.expanded = true
+            Qt.callLater(function() {
+                var field = findControl(fields.item, key) || section
+                if (!field) return
+                var control = field.chooseButton || field.header || field
+                control.forceActiveFocus(Qt.TabFocusReason)
+                var top = field.mapToItem(formColumn, 0, 0).y
+                formFlickable.contentY = Math.max(0, Math.min(top - Style.scaled(45),
+                    formFlickable.contentHeight - formFlickable.height))
+            })
+        })
+    }
+
     // Called by the wizard before it leaves this step
     function checkConfig() {
-        root.configError = root.imageWriter.eveConfigError(root.wizardContainer.eveConfig)
-        if (root.configError.length > 0) {
-            formFlickable.contentY = 0
-            return false
-        }
-        return true
+        var issue = root.wizardContainer.configIssue()
+        root.configError = issue.message
+        if (issue.message.length > 0)
+            root.revealField(issue.field)
+        return !issue.message.length
     }
 
     // ── Files ─────────────────────────────────────────────────────────────────
@@ -87,16 +125,6 @@ WizardStepBase {
             fallbackDialog.picked = callback
             fallbackDialog.open()
         }
-    }
-
-    function urlToPath(u) {
-        var s = u.toString()
-        if (s.startsWith("file://")) {
-            s = s.substring(7)
-            if (/^\/[A-Za-z]:/.test(s))     // file:///C:/… on Windows
-                s = s.substring(1)
-        }
-        return decodeURIComponent(s)
     }
 
     // What to say under a chosen certificate file
@@ -213,7 +241,7 @@ WizardStepBase {
             if (root.proxyMethod === "wpad") parts.push(qsTr("proxy by automatic discovery"))
             else if (root.proxyMethod === "pacUrl") parts.push(root.cfg.proxyPacUrl ? qsTr("proxy by PAC script") : qsTr("PAC URL not filled in"))
             else if (root.proxyMethod === "pacFile") parts.push(root.cfg.proxyPacFilePath ? qsTr("proxy by PAC file") : qsTr("PAC file not chosen"))
-            else parts.push(root.cfg.proxyAddress || qsTr("proxy not filled in"))
+            else parts.push(root.cfg.proxyAddress.includes("@") ? qsTr("Check proxy address") : root.cfg.proxyAddress || qsTr("proxy not filled in"))
         }
         if (root.cfg.proxyInspects)
             parts.push(root.cfg.proxyCertPaths.length === 0 ? qsTr("inspection: no certificate yet")
@@ -234,6 +262,15 @@ WizardStepBase {
     }
 
     // ── Shared pieces ─────────────────────────────────────────────────────────
+
+    // Move management and remove actions below the fields in a narrow panel.
+    component PortControls: GridLayout {
+        readonly property bool compact: width < Style.scaled(480)
+        Layout.fillWidth: true
+        columns: 4
+        columnSpacing: Style.spacingSmallPlus
+        rowSpacing: Style.spacingSmall
+    }
 
     component Field: ColumnLayout {
         id: fieldRoot
@@ -297,21 +334,33 @@ WizardStepBase {
         }
     }
 
-    // The controller address, with the known clusters to pick from
-    component ControllerField: Field {
-        label: qsTr("Controller address")
-        hint: root.wizardContainer.useLocalImage && !root.cfg.controllerUrl
-              ? qsTr("Empty: the controller that is set in the image file stays as it is.")
-              : qsTr("Pick a known cluster or type any host name.")
-        ImSuggestField {
+    component ControllerField: ColumnLayout {
+        Layout.fillWidth: true
+        spacing: Style.spacingSmallPlus
+        ImComboBox {
             Layout.fillWidth: true
-            suggestions: root.wizardContainer.eveKnownControllers
-            placeholderText: root.wizardContainer.useLocalImage ? qsTr("As set in the image") : qsTr("e.g. zedcloud.zededa.net")
-            accessibleName: qsTr("Controller address")
-            text: root.cfg.controllerUrl
-            onTextChanged: {
-                if (text !== root.cfg.controllerUrl) {
-                    root.wizardContainer.eveControllerTouched = true
+            model: root.controllers.concat([qsTr("Custom controller")])
+            currentIndex: root.customController ? root.controllers.length : root.controllers.indexOf(root.cfg.controllerUrl)
+            displayText: currentIndex < 0 ? qsTr("Select controller") : currentText
+            Accessible.name: qsTr("Controller")
+            onActivated: function(index) {
+                root.wizardContainer.eveControllerChoice = index
+                root.setCfg("controllerUrl", root.customController
+                            ? root.wizardContainer.eveCustomController : root.controllers[index])
+            }
+        }
+        Field {
+            visible: root.customController
+            label: qsTr("Controller address")
+            ImTextField {
+                Layout.fillWidth: true
+                placeholderText: "controller.example.com"
+                objectName: "controller.address"
+                Accessible.name: qsTr("Controller address")
+                inputMethodHints: Qt.ImhNoPredictiveText
+                text: root.wizardContainer.eveCustomController
+                onTextEdited: {
+                    root.wizardContainer.eveCustomController = text
                     root.setCfg("controllerUrl", text)
                 }
             }
@@ -327,6 +376,7 @@ WizardStepBase {
                 Layout.fillWidth: true
                 placeholderText: qsTr("SSID")
                 inputMethodHints: Qt.ImhNoPredictiveText
+                objectName: "wifi.ssid"
                 Accessible.name: qsTr("WiFi network name")
                 text: root.cfg.wifiSsid
                 onTextChanged: if (text !== root.cfg.wifiSsid) root.setCfg("wifiSsid", text)
@@ -388,7 +438,9 @@ WizardStepBase {
             placeholderText: qsTr("e.g. proxy.example.com:3128")
             font.family: Style.fontFamilyMono
             inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhUrlCharactersOnly
+            objectName: "proxy.address"
             Accessible.name: qsTr("Proxy address")
+            echoMode: text.includes("@") ? TextInput.Password : TextInput.Normal
             text: root.cfg.proxyAddress
             onTextChanged: if (text !== root.cfg.proxyAddress) root.setCfg("proxyAddress", text)
         }
@@ -467,6 +519,7 @@ WizardStepBase {
         }
 
         ImFileRow {
+            objectName: "proxy.inspection"
             id: addCertRow
             visible: root.cfg.proxyCertPaths.length === 0 || inspectionCerts.allowSeveral
             Layout.fillWidth: true
@@ -480,49 +533,61 @@ WizardStepBase {
         }
     }
 
-    // ── The Simple / Advanced switch, next to the title ───────────────────────
-
-    headerAccessory: [
-        ImSegmented {
-            accessibleName: qsTr("Level of detail")
-            options: [ { value: "simple", label: qsTr("Simple") }, { value: "advanced", label: qsTr("Advanced") } ]
-            value: root.wizardContainer.eveConfigMode
-            onSelected: function(value) { root.wizardContainer.setEveConfigMode(value) }
-        }
-    ]
-
     // ── Content ───────────────────────────────────────────────────────────────
 
     content: [
-        Flickable {
-            id: formFlickable
+        ColumnLayout {
             anchors.fill: parent
-            contentWidth: width
-            contentHeight: formColumn.implicitHeight + Style.spacingSmall
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ImScrollBar { policy: ScrollBar.AsNeeded }
+            spacing: Style.spacingSmall
+            ImBanner {
+                Layout.fillWidth: true
+                visible: root.configError.length > 0
+                kind: "err"
+                text: root.configError
+                textFormat: Text.PlainText
+                Accessible.role: Accessible.AlertMessage
+            }
+            ImBanner {
+                Layout.fillWidth: true
+                visible: root.wizardContainer.targetDisks.length > 0
+                kind: "warn"
+                textFormat: Text.PlainText
+                text: qsTr("The installer will erase %1 on the target device when it boots.").arg(root.wizardContainer.targetDisks)
+            }
+            Flickable {
+                id: formFlickable
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: width
+                contentHeight: formColumn.implicitHeight + Style.spacingSmall
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ImScrollBar { policy: ScrollBar.AsNeeded }
 
-            ColumnLayout {
-                id: formColumn
-                // Leave room for the scroll bar when there is one
-                width: parent.width - (formFlickable.contentHeight > formFlickable.height ? Style.scrollBarWidth + Style.spacingXSmall : 0)
-                spacing: Style.spacingSmallPlus
+                ColumnLayout {
+                    id: formColumn
+                    // Leave room for the scroll bar when there is one
+                    width: parent.width - (formFlickable.contentHeight > formFlickable.height ? Style.scrollBarWidth + Style.spacingXSmall : 0)
+                    spacing: Style.spacingSmallPlus
 
-                ImBanner {
-                    Layout.fillWidth: true
-                    visible: root.configError.length > 0
-                    kind: "err"
-                    text: root.configError
-                    Accessible.role: Accessible.AlertMessage
+                    ImSegmented {
+                        accessibleName: qsTr("Level of detail")
+                        options: [ { value: "simple", label: qsTr("Simple") }, { value: "advanced", label: qsTr("Advanced") } ]
+                        value: root.advanced ? "advanced" : "simple"
+                        onSelected: function(value) {
+                            root.revealAdvanced = false
+                            root.wizardContainer.setEveConfigMode(value)
+                        }
+                    }
+
+                    Loader {
+                        id: fields
+                        Layout.fillWidth: true
+                        sourceComponent: root.advanced ? advancedView : simpleView
+                    }
+
+                    Item { implicitHeight: Style.spacingXSmall }
                 }
-
-                Loader {
-                    Layout.fillWidth: true
-                    sourceComponent: root.advanced ? advancedView : simpleView
-                }
-
-                Item { implicitHeight: Style.spacingXSmall }
             }
         }
     ]
@@ -548,23 +613,41 @@ WizardStepBase {
                 onLinkActivated: root.wizardContainer.setEveConfigMode("advanced")
             }
 
-            ImCard {
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: Style.border
+            }
+
+            ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Style.spacingSmall
                 CardTitle { text: qsTr("Controller") }
                 ControllerField {}
             }
 
-            ImCard {
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: Style.border
+            }
+
+            ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Style.spacingSmall
                 enabled: !root.bootstrapActive
                 opacity: enabled ? 1.0 : 0.55
-                CardTitle { text: qsTr("WiFi"); hint: qsTr("Leave empty to use a network cable") }
+                CardTitle { text: qsTr("Wi-Fi"); hint: qsTr("Leave empty to use a network cable") }
                 WifiFields {}
             }
 
-            ImCard {
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: Style.border
+            }
+
+            ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Style.spacingSmallPlus
                 enabled: !root.bootstrapActive
@@ -589,7 +672,13 @@ WizardStepBase {
                 }
             }
 
-            ImCard {
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 1
+                color: Style.border
+            }
+
+            ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Style.spacingSmallPlus
                 enabled: !root.bootstrapActive
@@ -606,12 +695,13 @@ WizardStepBase {
         id: advancedView
 
         ColumnLayout {
-            spacing: Style.spacingTiny
+            spacing: Style.scaled(3)
 
             ImSection {
+                objectName: "controller"
                 Layout.fillWidth: true
                 title: qsTr("Controller")
-                summary: root.cfg.controllerUrl || (root.wizardContainer.useLocalImage ? qsTr("As set in the image") : qsTr("Not set"))
+                summary: root.cfg.controllerUrl || (root.customController ? qsTr("Custom controller") : "")
                 badge: root.badge(root.countSet([root.cfg.rootCertPath, root.cfg.onboardCertPath]))
 
                 ControllerField {}
@@ -620,6 +710,7 @@ WizardStepBase {
                     Layout.fillWidth: true
                     label: qsTr("Controller root certificate")
                     emptyText: qsTr("Not needed for ZEDEDA cloud")
+                    objectName: "controller.rootCert"
                     path: root.cfg.rootCertPath
                     detail: path.length > 0 ? info.text
                           : qsTr("Leave empty for zedcloud.zededa.net and the other ZEDEDA clusters. Only a controller you host yourself, with a certificate from your own certificate authority, needs this.")
@@ -634,6 +725,7 @@ WizardStepBase {
                     Layout.alignment: Qt.AlignTop
                     label: qsTr("Onboarding certificate")
                     emptyText: qsTr("The one in the image")
+                    objectName: "controller.onboardCert"
                     path: root.cfg.onboardCertPath
                     detail: path.length > 0 ? info.text
                           : qsTr("Leave empty unless your organisation has its own onboarding certificate. The one in the image works for any number of devices: the controller tells them apart by their serial number.")
@@ -647,6 +739,7 @@ WizardStepBase {
                     Layout.alignment: Qt.AlignTop
                     label: qsTr("Onboarding key")
                     emptyText: qsTr("The one in the image")
+                    objectName: "controller.onboardKey"
                     path: root.cfg.onboardKeyPath
                     detail: qsTr("The key that belongs to the onboarding certificate: choose both, or neither.")
                     onChooseRequested: root.pickFile(qsTr("Choose the onboarding key"),
@@ -657,6 +750,7 @@ WizardStepBase {
             }
 
             ImSection {
+                objectName: "network"
                 Layout.fillWidth: true
                 enabled: !root.bootstrapActive
                 title: qsTr("Network interfaces")
@@ -713,19 +807,19 @@ WizardStepBase {
                             anchors.margins: Style.spacingSmallPlus
                             spacing: Style.spacingSmall
 
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: Style.spacingSmallPlus
-
+                            PortControls {
+                                id: ifaceControls
                                 Field {
                                     label: qsTr("Interface")
-                                    Layout.fillWidth: false
+                                    Layout.fillWidth: ifaceControls.compact
+                                    Layout.columnSpan: ifaceControls.compact ? 2 : 1
                                     Layout.preferredWidth: Style.scaled(110)
                                     ImTextField {
                                         Layout.fillWidth: true
                                         font.family: Style.fontFamilyMono
                                         placeholderText: "eth0"
                                         inputMethodHints: Qt.ImhNoPredictiveText
+                                        objectName: "network." + ifaceCard.index + ".name"
                                         Accessible.name: qsTr("Interface name")
                                         text: ifaceCard.ifName
                                         onTextChanged: root.setIface(ifaceCard.index, "ifName", text)
@@ -733,7 +827,8 @@ WizardStepBase {
                                 }
                                 Field {
                                     label: qsTr("Addressing")
-                                    Layout.fillWidth: false
+                                    Layout.fillWidth: ifaceControls.compact
+                                    Layout.columnSpan: ifaceControls.compact ? 2 : 1
                                     Layout.preferredWidth: Style.scaled(130)
                                     ImComboBox {
                                         Layout.fillWidth: true
@@ -743,16 +838,18 @@ WizardStepBase {
                                         onActivated: function(i) { root.setIface(ifaceCard.index, "mode", i === 1 ? "static" : "dhcp") }
                                     }
                                 }
-                                ImCheckBox {
+                                ImSwitch {
                                     Layout.fillWidth: true
                                     Layout.alignment: Qt.AlignBottom
-                                    Layout.preferredHeight: Style.scaled(40)
+                                    Layout.columnSpan: ifaceControls.compact ? 3 : 1
                                     text: qsTr("Management")
+                                    objectName: "network." + ifaceCard.index + ".management"
+                                    accessibleName: qsTr("Management for %1").arg(ifaceCard.ifName)
                                     checked: ifaceCard.isMgmt
                                     onToggled: root.setIface(ifaceCard.index, "isMgmt", checked)
                                 }
                                 ImIconButton {
-                                    Layout.alignment: Qt.AlignBottom
+                                    Layout.alignment: Qt.AlignRight | Qt.AlignBottom
                                     implicitWidth: Style.scaled(40)
                                     implicitHeight: Style.scaled(40)
                                     iconName: "trash"
@@ -775,6 +872,7 @@ WizardStepBase {
                                         Layout.fillWidth: true
                                         font.family: Style.fontFamilyMono
                                         placeholderText: "192.168.1.100/24"
+                                        objectName: "network." + ifaceCard.index + ".ip"
                                         Accessible.name: qsTr("IP address of %1").arg(ifaceCard.ifName)
                                         text: ifaceCard.ip
                                         onTextChanged: root.setIface(ifaceCard.index, "ip", text)
@@ -786,6 +884,7 @@ WizardStepBase {
                                         Layout.fillWidth: true
                                         font.family: Style.fontFamilyMono
                                         placeholderText: "192.168.1.1"
+                                        objectName: "network." + ifaceCard.index + ".gateway"
                                         Accessible.name: qsTr("Gateway of %1").arg(ifaceCard.ifName)
                                         text: ifaceCard.gateway
                                         onTextChanged: root.setIface(ifaceCard.index, "gateway", text)
@@ -797,6 +896,7 @@ WizardStepBase {
                                         Layout.fillWidth: true
                                         font.family: Style.fontFamilyMono
                                         placeholderText: "192.168.1.1, 8.8.8.8"
+                                        objectName: "network." + ifaceCard.index + ".dns"
                                         Accessible.name: qsTr("DNS servers of %1").arg(ifaceCard.ifName)
                                         text: ifaceCard.dns
                                         onTextChanged: root.setIface(ifaceCard.index, "dns", text)
@@ -811,6 +911,7 @@ WizardStepBase {
                                     Layout.fillWidth: true
                                     placeholderText: qsTr("e.g. 0.pool.ntp.org, 192.168.1.5")
                                     inputMethodHints: Qt.ImhNoPredictiveText
+                                    objectName: "network." + ifaceCard.index + ".ntp"
                                     Accessible.name: qsTr("NTP servers of %1").arg(ifaceCard.ifName)
                                     text: ifaceCard.ntp
                                     onTextChanged: root.setIface(ifaceCard.index, "ntp", text)
@@ -832,18 +933,19 @@ WizardStepBase {
                                     Layout.fillWidth: true
                                     spacing: Style.spacingSmall
 
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: Style.spacingSmallPlus
+                                    PortControls {
+                                        id: vlanControls
                                         Field {
                                             label: qsTr("VLAN tag")
-                                            Layout.fillWidth: false
+                                            Layout.fillWidth: vlanControls.compact
+                                            Layout.columnSpan: vlanControls.compact ? 2 : 1
                                             Layout.preferredWidth: Style.scaled(110)
                                             ImTextField {
                                                 Layout.fillWidth: true
                                                 font.family: Style.fontFamilyMono
                                                 placeholderText: "1–4094"
                                                 inputMethodHints: Qt.ImhDigitsOnly
+                                                objectName: "network." + ifaceCard.index + ".vlan." + vlanRow.index + ".tag"
                                                 Accessible.name: qsTr("VLAN tag on %1").arg(ifaceCard.ifName)
                                                 text: vlanRow.tag
                                                 onTextChanged: root.setVlan(ifaceCard.index, vlanRow.index, "tag", text)
@@ -851,7 +953,8 @@ WizardStepBase {
                                         }
                                         Field {
                                             label: qsTr("Addressing")
-                                            Layout.fillWidth: false
+                                            Layout.fillWidth: vlanControls.compact
+                                            Layout.columnSpan: vlanControls.compact ? 2 : 1
                                             Layout.preferredWidth: Style.scaled(130)
                                             ImComboBox {
                                                 Layout.fillWidth: true
@@ -861,16 +964,17 @@ WizardStepBase {
                                                 onActivated: function(i) { root.setVlan(ifaceCard.index, vlanRow.index, "mode", i === 1 ? "static" : "dhcp") }
                                             }
                                         }
-                                        ImCheckBox {
+                                        ImSwitch {
                                             Layout.fillWidth: true
                                             Layout.alignment: Qt.AlignBottom
-                                            Layout.preferredHeight: Style.scaled(40)
+                                            Layout.columnSpan: vlanControls.compact ? 3 : 1
                                             text: qsTr("Management")
+                                            accessibleName: qsTr("Management for VLAN %1").arg(vlanRow.tag)
                                             checked: vlanRow.isMgmt
                                             onToggled: root.setVlan(ifaceCard.index, vlanRow.index, "isMgmt", checked)
                                         }
                                         ImIconButton {
-                                            Layout.alignment: Qt.AlignBottom
+                                            Layout.alignment: Qt.AlignRight | Qt.AlignBottom
                                             implicitWidth: Style.scaled(40)
                                             implicitHeight: Style.scaled(40)
                                             iconName: "trash"
@@ -891,6 +995,7 @@ WizardStepBase {
                                                 Layout.fillWidth: true
                                                 font.family: Style.fontFamilyMono
                                                 placeholderText: "10.1.20.5/24"
+                                                objectName: "network." + ifaceCard.index + ".vlan." + vlanRow.index + ".ip"
                                                 Accessible.name: qsTr("IP address of VLAN %1").arg(vlanRow.tag)
                                                 text: vlanRow.ip
                                                 onTextChanged: root.setVlan(ifaceCard.index, vlanRow.index, "ip", text)
@@ -902,6 +1007,7 @@ WizardStepBase {
                                                 Layout.fillWidth: true
                                                 font.family: Style.fontFamilyMono
                                                 placeholderText: "10.1.20.1"
+                                                objectName: "network." + ifaceCard.index + ".vlan." + vlanRow.index + ".gateway"
                                                 Accessible.name: qsTr("Gateway of VLAN %1").arg(vlanRow.tag)
                                                 text: vlanRow.gateway
                                                 onTextChanged: root.setVlan(ifaceCard.index, vlanRow.index, "gateway", text)
@@ -913,6 +1019,7 @@ WizardStepBase {
                                                 Layout.fillWidth: true
                                                 font.family: Style.fontFamilyMono
                                                 placeholderText: "10.1.20.1"
+                                                objectName: "network." + ifaceCard.index + ".vlan." + vlanRow.index + ".dns"
                                                 Accessible.name: qsTr("DNS servers of VLAN %1").arg(vlanRow.tag)
                                                 text: vlanRow.dns
                                                 onTextChanged: root.setVlan(ifaceCard.index, vlanRow.index, "dns", text)
@@ -941,9 +1048,10 @@ WizardStepBase {
             }
 
             ImSection {
+                objectName: "wifi"
                 Layout.fillWidth: true
                 enabled: !root.bootstrapActive
-                title: qsTr("WiFi")
+                title: qsTr("Wi-Fi")
                 summary: root.bootstrapActive ? qsTr("From the bootstrap config") : (root.cfg.wifiSsid || qsTr("Not set"))
                 badge: root.bootstrapActive ? "" : root.badge(root.cfg.wifiSsid ? 1 : 0)
 
@@ -959,6 +1067,7 @@ WizardStepBase {
             }
 
             ImSection {
+                objectName: "proxy"
                 Layout.fillWidth: true
                 enabled: !root.bootstrapActive
                 title: qsTr("Proxy and traffic inspection")
@@ -1028,6 +1137,7 @@ WizardStepBase {
                             Layout.fillWidth: true
                             placeholderText: qsTr("e.g. http://wpad.example.com/proxy.pac")
                             inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhUrlCharactersOnly
+                            objectName: "proxy.pacUrl"
                             Accessible.name: qsTr("PAC script URL")
                             text: root.cfg.proxyPacUrl
                             onTextChanged: if (text !== root.cfg.proxyPacUrl) root.setCfg("proxyPacUrl", text)
@@ -1037,6 +1147,7 @@ WizardStepBase {
                         visible: root.proxyMethod === "pacFile"
                         Layout.fillWidth: true
                         label: qsTr("PAC file")
+                        objectName: "proxy.pacFile"
                         path: root.cfg.proxyPacFilePath
                         onChooseRequested: root.pickFile(qsTr("Choose the PAC file"), qsTr("PAC files (*.pac *.dat *.js);;All files (*)"),
                                                          function(path) { root.setCfg("proxyPacFilePath", path) })
@@ -1055,6 +1166,7 @@ WizardStepBase {
             }
 
             ImSection {
+                objectName: "install"
                 Layout.fillWidth: true
                 title: qsTr("Installation")
                 enabled: !root.isIso
@@ -1077,6 +1189,7 @@ WizardStepBase {
                             font.family: Style.fontFamilyMono
                             placeholderText: root.cfg.hardware === "fr201-nvme" ? "sdb" : qsTr("Chosen by the installer")
                             inputMethodHints: Qt.ImhNoPredictiveText
+                            objectName: "install.disk"
                             Accessible.name: qsTr("Install disk")
                             text: root.cfg.installDisk
                             onTextChanged: if (text !== root.cfg.installDisk) root.setCfg("installDisk", text)
@@ -1091,6 +1204,7 @@ WizardStepBase {
                             font.family: Style.fontFamilyMono
                             placeholderText: qsTr("Same disk as EVE-OS")
                             inputMethodHints: Qt.ImhNoPredictiveText
+                            objectName: "install.persist"
                             Accessible.name: qsTr("Persist disk")
                             text: root.cfg.persistDisk
                             onTextChanged: if (text !== root.cfg.persistDisk) root.setCfg("persistDisk", text)
@@ -1109,6 +1223,7 @@ WizardStepBase {
                             font.family: Style.fontFamilyMono
                             placeholderText: qsTr("None")
                             inputMethodHints: Qt.ImhNoPredictiveText
+                            objectName: "install.wipe"
                             Accessible.name: qsTr("Disks to wipe")
                             text: root.cfg.nukeDisks
                             onTextChanged: if (text !== root.cfg.nukeDisks) root.setCfg("nukeDisks", text)
@@ -1123,51 +1238,40 @@ WizardStepBase {
                             font.family: Style.fontFamilyMono
                             placeholderText: qsTr("Generated by the installer")
                             inputMethodHints: Qt.ImhNoPredictiveText
+                            objectName: "install.serial"
                             Accessible.name: qsTr("Soft serial number")
                             text: root.cfg.softSerial
                             onTextChanged: if (text !== root.cfg.softSerial) root.setCfg("softSerial", text)
                         }
                     }
                 }
-                ImBanner {
-                    Layout.fillWidth: true
-                    visible: root.cfg.nukeDisks.length > 0
-                    kind: "warn"
-                    text: qsTr("Everything on %1 is erased on the target device when the installer starts.").arg(root.cfg.nukeDisks)
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Style.spacingMedium
-                    Field {
-                        Layout.fillWidth: false
-                        Layout.preferredWidth: Style.scaled(250)
-                        label: qsTr("Console")
-                        enabled: root.consoleChoice !== "no"
-                        hint: root.consoleChoice === "no"
-                              ? qsTr("EVE-OS chooses the console for this ARM board itself.")
-                            : root.consoleChoice === "maybe"
-                              ? qsTr("ttyS0 is right for PCs and the OnLogic FR201. For other ARM boards, leave this on Image default.")
-                              : qsTr("The serial port is ttyS0 at 115200 baud.")
-                        ImComboBox {
-                            Layout.fillWidth: true
-                            model: [qsTr("Image default"), qsTr("Screen"), qsTr("Serial port (ttyS0)")]
-                            currentIndex: root.cfg.console === "vga" ? 1 : root.cfg.console === "serial" ? 2 : 0
-                            Accessible.name: qsTr("Console")
-                            onActivated: function(i) { root.setCfg("console", i === 1 ? "vga" : i === 2 ? "serial" : "") }
-                        }
-                    }
-                    ImCheckBox {
+
+                Field {
+                    label: qsTr("Console")
+                    enabled: root.consoleChoice !== "no"
+                    hint: root.consoleChoice === "no"
+                          ? qsTr("EVE-OS chooses the console for this ARM board itself.")
+                        : root.consoleChoice === "maybe"
+                          ? qsTr("ttyS0 is right for PCs and the OnLogic FR201. For other ARM boards, leave this on Image default.")
+                          : qsTr("The serial port is ttyS0 at 115200 baud.")
+                    ImComboBox {
                         Layout.fillWidth: true
-                        Layout.alignment: Qt.AlignBottom
-                        Layout.bottomMargin: Style.scaled(4)
-                        text: qsTr("Reboot automatically after installation")
-                        checked: root.cfg.rebootAfterInstall
-                        onToggled: root.setCfg("rebootAfterInstall", checked)
+                        model: [qsTr("Image default"), qsTr("Screen"), qsTr("Serial port (ttyS0)")]
+                        currentIndex: root.cfg.console === "vga" ? 1 : root.cfg.console === "serial" ? 2 : 0
+                        Accessible.name: qsTr("Console")
+                        onActivated: function(i) { root.setCfg("console", i === 1 ? "vga" : i === 2 ? "serial" : "") }
                     }
+                }
+                ImSwitch {
+                    Layout.fillWidth: true
+                    text: qsTr("Reboot automatically after installation")
+                    checked: root.cfg.rebootAfterInstall
+                    onToggled: root.setCfg("rebootAfterInstall", checked)
                 }
             }
 
             ImSection {
+                objectName: "access"
                 Layout.fillWidth: true
                 title: qsTr("Device access")
                 summary: root.cfg.authorizedKeys ? qsTr("SSH key set") : qsTr("Not set")
@@ -1181,6 +1285,7 @@ WizardStepBase {
                         font.family: Style.fontFamilyMono
                         placeholderText: "ssh-ed25519 AAAA… name@host"
                         inputMethodHints: Qt.ImhNoPredictiveText
+                        objectName: "access.ssh"
                         Accessible.name: qsTr("SSH public key")
                         text: root.cfg.authorizedKeys
                         onTextChanged: if (text !== root.cfg.authorizedKeys) root.setCfg("authorizedKeys", text)
@@ -1189,6 +1294,7 @@ WizardStepBase {
             }
 
             ImSection {
+                objectName: "bootstrap"
                 Layout.fillWidth: true
                 title: qsTr("Bootstrap config")
                 summary: root.bootstrapActive ? root.cfg.bootstrapConfigPath.split(/[\\/]/).pop() : qsTr("Not set")
@@ -1205,6 +1311,7 @@ WizardStepBase {
                 ImFileRow {
                     Layout.fillWidth: true
                     label: qsTr("Bootstrap config file (bootstrap-config.pb)")
+                    objectName: "bootstrap.file"
                     path: root.cfg.bootstrapConfigPath
                     onChooseRequested: root.pickFile(qsTr("Choose the bootstrap config"),
                                                      qsTr("Bootstrap config (*.pb);;All files (*)"),
@@ -1223,7 +1330,7 @@ WizardStepBase {
         anchors.centerIn: parent
         onAccepted: {
             if (picked)
-                picked(root.urlToPath(selectedFile))
+                picked(root.imageWriter.localFilePath(selectedFile))
             picked = null
         }
     }
@@ -1231,8 +1338,8 @@ WizardStepBase {
     Component.onCompleted: {
         // A downloaded release goes to the production cluster unless told
         // otherwise; a local image file keeps the controller it was built for.
-        if (!root.wizardContainer.eveControllerTouched) {
-            var wanted = root.wizardContainer.useLocalImage ? "" : root.wizardContainer.eveKnownControllers[0]
+        if (root.wizardContainer.eveControllerChoice < 0) {
+            var wanted = root.wizardContainer.useLocalImage ? "" : root.controllers[0]
             if (root.cfg.controllerUrl !== wanted)
                 root.setCfg("controllerUrl", wanted)
         }
@@ -1240,5 +1347,9 @@ WizardStepBase {
         if (root.consoleChoice === "no" && root.cfg.console.length > 0)
             root.setCfg("console", "")
         root.loadInterfaces()
+        if (root.wizardContainer.editInstallation) {
+            root.wizardContainer.editInstallation = false
+            root.revealField("install.wipe")
+        }
     }
 }

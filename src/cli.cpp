@@ -41,116 +41,22 @@ Cli::~Cli()
     delete _app;
 }
 
-Cli::SourceKind Cli::classifySource(const QString &src)
+// The inherited Qt application name is also the settings namespace. Keep it
+// stable, but print the product name for both GUI and CLI version requests.
+bool Cli::processArguments(QCommandLineParser &parser)
 {
-    if (src.startsWith(QLatin1String("http:"), Qt::CaseInsensitive)
-        || src.startsWith(QLatin1String("https:"), Qt::CaseInsensitive))
-        return SourceKind::Remote;
-
-    const QFileInfo fi(src);
-    if (fi.isFile())
-        return SourceKind::LocalFile;
-    if (!fi.exists())
-        return SourceKind::Missing;
-    return SourceKind::NotRegular;
-}
-
-QString Cli::validateCacheOptions(const QString &cacheFile, const QString &sha256)
-{
-    if (cacheFile.isEmpty())
-        return {};
-
-    if (sha256.isEmpty()) {
-        return QStringLiteral("--cache-file requires --sha256: without a hash "
-                              "the cached file is written without being checked "
-                              "against the image that was asked for.");
-    }
-
-    return {};
-}
-
-QString Cli::validateSecureBootKey(const QString &path)
-{
-    const QFileInfo keyFile(path);
-    if (!keyFile.exists())
-        return QStringLiteral("Error: secure boot key file does not exist: ") + path;
-    if (!keyFile.isFile())
-        return QStringLiteral("Error: secure boot key path is not a regular file: ") + path;
-    return {};
-}
-
-namespace {
-
-// A row the CLI will write to without being told to.
-bool rowIsOrdinaryTarget(DriveListModel &drives, int row)
-{
-    const QModelIndex idx = drives.index(row, 0);
-    return !idx.data(DriveListModel::isSystemRole).toBool();
-}
-
-} // namespace
-
-bool Cli::destinationIsRemovable(DriveListModel &drives, const QString &destination)
-{
-    const int numDrives = drives.rowCount(QModelIndex());
-    for (int i = 0; i < numDrives; i++)
-    {
-        if (!rowIsOrdinaryTarget(drives, i))
-            continue;
-        if (drives.index(i, 0).data(DriveListModel::deviceRole).toString() == destination)
-            return true;
-    }
+    parser.addOption({{"v", "version"}, "Display version information."});
+    parser.process(*QCoreApplication::instance());
+    if (!parser.isSet("version"))
+        return true;
+    std::cout << "ZFlash " << QCoreApplication::applicationVersion().toStdString() << std::endl;
     return false;
-}
-
-QStringList Cli::removableDestinations(DriveListModel &drives)
-{
-    QStringList out;
-    const int numDrives = drives.rowCount(QModelIndex());
-    out.reserve(numDrives);
-    for (int i = 0; i < numDrives; i++)
-    {
-        // Same rule as the check above: a drive the refusal would not accept
-        // has no business being offered as one the operator could have
-        // written instead.
-        if (!rowIsOrdinaryTarget(drives, i))
-            continue;
-        const QModelIndex idx = drives.index(i, 0);
-        out << idx.data(DriveListModel::deviceRole).toString()
-                + QStringLiteral(" (")
-                + idx.data(DriveListModel::descriptionRole).toString()
-                + QStringLiteral(")");
-    }
-    return out;
-}
-
-bool Cli::readCustomisationFile(const QString &path, const QString &what,
-                                QByteArray &contents, QString &error)
-{
-    QFile f(path);
-
-    if (!f.exists())
-    {
-        error = QStringLiteral("Error: ") + what
-              + QStringLiteral(" does not exist: ") + path;
-        return false;
-    }
-    if (!f.open(QIODevice::ReadOnly))
-    {
-        error = QStringLiteral("Error: opening ") + what;
-        return false;
-    }
-
-    contents = f.readAll();
-    f.close();
-    return true;
 }
 
 int Cli::run()
 {
     QCommandLineParser parser;
     parser.addHelpOption();
-    parser.addVersionOption();
     parser.addOptions({
 #ifndef CLI_ONLY_BUILD
         {"cli", ""},  // Only relevant when running GUI build in CLI mode
@@ -171,7 +77,8 @@ int Cli::run()
 
     parser.addPositionalArgument("src", "Image file/URL");
     parser.addPositionalArgument("dst", "Destination device");
-    parser.process(*_app);
+    if (!processArguments(parser))
+        return 0;
 
     // Check for elevated privileges where the in-process path still needs them.
 #if defined(Q_OS_LINUX)

@@ -85,20 +85,23 @@ QString checkedCidr(const QString &value, const QString &what)
 }
 
 // Addressing of one port (an interface or a VLAN on it)
-void addAddressing(QJsonObject &port, const QVariantMap &src, const QString &label)
+void addAddressing(QJsonObject &port, const QVariantMap &src, const QString &label, QString *field, const QString &prefix)
 {
     if (str(src, "mode") == QLatin1String("static")) {
         port[QStringLiteral("Dhcp")] = DhcpTypeStatic;
 
+        if (field) *field = prefix + QStringLiteral("ip");
         const QString ip = str(src, "ip");
         if (ip.isEmpty())
             fail(tr("%1 is set to a static address but has no IP address.").arg(label));
         port[QStringLiteral("AddrSubnet")] = checkedCidr(ip, tr("%1, IP address").arg(label));
 
+        if (field) *field = prefix + QStringLiteral("gateway");
         const QString gateway = str(src, "gateway");
         if (!gateway.isEmpty())
             port[QStringLiteral("Gateway")] = checkedIp(gateway, tr("%1, gateway").arg(label));
 
+        if (field) *field = prefix + QStringLiteral("dns");
         QJsonArray dns;
         const QStringList servers = splitList(str(src, "dns"));
         for (const QString &s : servers)
@@ -109,6 +112,7 @@ void addAddressing(QJsonObject &port, const QVariantMap &src, const QString &lab
         port[QStringLiteral("Dhcp")] = DhcpTypeClient;
     }
 
+    if (field) *field = prefix + QStringLiteral("ntp");
     const QStringList ntp = splitList(str(src, "ntp"));
     if (!ntp.isEmpty()) {
         static const QRegularExpression hostRe(QStringLiteral("^[A-Za-z0-9._:-]+$"));
@@ -136,7 +140,7 @@ struct ProxySettings {
     QJsonArray certs;            // base64 of PEM text, as Go's [][]byte
 };
 
-ProxySettings readProxy(const QVariantMap &config)
+ProxySettings readProxy(const QVariantMap &config, QString *field)
 {
     ProxySettings p;
     // Two separate things. A proxy is somewhere the device has to send its
@@ -159,18 +163,21 @@ ProxySettings readProxy(const QVariantMap &config)
                                                                 : QStringLiteral("address");
 
         if (method == QLatin1String("address")) {
+            if (field) *field = QStringLiteral("proxy.address");
             const QString address = str(config, "proxyAddress");
             if (address.isEmpty())
                 fail(tr("The proxy is switched on but has no address, for example proxy.example.com:3128."));
             // "host:port", with or without a scheme in front
             const QUrl url = QUrl::fromUserInput(address.contains(QLatin1String("://")) ? address
                                                                                         : QStringLiteral("http://") + address);
+            if (address.contains(QLatin1Char('@')) || !url.userInfo().isEmpty())
+                fail(tr("Remove the proxy username and password. Enter only the host and port, for example proxy.example.com:3128."));
             const QString host = url.host();
             const int port = url.port(-1);
             if (!url.isValid() || host.isEmpty())
-                fail(tr("Proxy address: \"%1\" is not a host name and port, for example proxy.example.com:3128.").arg(address));
+                fail(tr("Enter a proxy host and port, for example proxy.example.com:3128."));
             if (port < 1 || port > 65535)
-                fail(tr("Proxy address: \"%1\" needs a port number, for example proxy.example.com:3128.").arg(address));
+                fail(tr("Enter a valid proxy port, for example proxy.example.com:3128."));
             for (int type : { ProxyTypeHttps, ProxyTypeHttp }) {
                 QJsonObject entry;
                 entry[QStringLiteral("Server")] = host;
@@ -183,6 +190,7 @@ ProxySettings readProxy(const QVariantMap &config)
             // The device asks the network (DHCP domain name, then DNS) for the script
             p.autoDiscover = true;
         } else if (method == QLatin1String("pacUrl")) {
+            if (field) *field = QStringLiteral("proxy.pacUrl");
             p.pacUrl = str(config, "proxyPacUrl");
             const QUrl url(p.pacUrl);
             if (p.pacUrl.isEmpty())
@@ -191,6 +199,7 @@ ProxySettings readProxy(const QVariantMap &config)
                 || (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https")))
                 fail(tr("PAC URL: \"%1\" must start with http:// or https://.").arg(p.pacUrl));
         } else if (method == QLatin1String("pacFile")) {
+            if (field) *field = QStringLiteral("proxy.pacFile");
             const QString pacPath = str(config, "proxyPacFilePath");
             if (pacPath.isEmpty())
                 fail(tr("The proxy is set to use a PAC file, but no file was chosen."));
@@ -207,6 +216,7 @@ ProxySettings readProxy(const QVariantMap &config)
     }
 
     if (inspected) {
+        if (field) *field = QStringLiteral("proxy.inspection");
         const QStringList paths = config.value(QStringLiteral("proxyCertPaths")).toStringList();
         for (const QString &path : paths) {
             if (path.trimmed().isEmpty())
@@ -251,11 +261,14 @@ void addProxy(QJsonObject &port, const ProxySettings &p, bool withLegacyCertKey,
     }
 }
 
-QByteArray buildOverrideJsonImpl(const QVariantMap &config, bool withLegacyCertKey)
+QByteArray buildOverrideJsonImpl(const QVariantMap &config, bool withLegacyCertKey, QString *field)
 {
-    const ProxySettings proxy = readProxy(config);
+    const ProxySettings proxy = readProxy(config, field);
+    if (field) *field = QStringLiteral("wifi.ssid");
     const QString wifiSsid = str(config, "wifiSsid");
     const QString wifiPass = config.value(QStringLiteral("wifiPassword")).toString();
+    if (wifiSsid.isEmpty() && !wifiPass.isEmpty())
+        fail(tr("Enter the Wi-Fi network name or clear the password to use a network cable."));
 
     QVariantList interfaces;
     const QVariantList given = config.value(QStringLiteral("interfaces")).toList();
@@ -284,7 +297,10 @@ QByteArray buildOverrideJsonImpl(const QVariantMap &config, bool withLegacyCertK
     bool anyMgmt = false;
     bool certsPlaced = false;
 
+    int row = 0;
     for (const QVariant &v : std::as_const(interfaces)) {
+        const auto ifaceKey = QStringLiteral("network.%1.").arg(row++);
+        if (field) *field = ifaceKey + QStringLiteral("name");
         const QVariantMap iface = v.toMap();
         const QString ifName = str(iface, "ifName");
         if (!ifNameRe.match(ifName).hasMatch())
@@ -301,14 +317,17 @@ QByteArray buildOverrideJsonImpl(const QVariantMap &config, bool withLegacyCertK
         port[QStringLiteral("IsMgmt")] = isMgmt;
         // Explicit on every port: EVE-OS only fills this in when no port has it
         port[QStringLiteral("IsL3Port")] = true;
-        addAddressing(port, iface, ifName);
+        addAddressing(port, iface, ifName, field, ifaceKey);
         if (isMgmt)
             addProxy(port, proxy, withLegacyCertKey, &certsPlaced);
         ports.append(port);
         anyMgmt = anyMgmt || isMgmt;
 
         const QVariantList vlans = iface.value(QStringLiteral("vlans")).toList();
+        int vlanRow = 0;
         for (const QVariant &vv : vlans) {
+            const auto vlanKey = ifaceKey + QStringLiteral("vlan.%1.").arg(vlanRow++);
+            if (field) *field = vlanKey + QStringLiteral("tag");
             const QVariantMap vlan = vv.toMap();
             const QString tagText = str(vlan, "tag");
             if (tagText.isEmpty())
@@ -335,7 +354,7 @@ QByteArray buildOverrideJsonImpl(const QVariantMap &config, bool withLegacyCertK
             l2[QStringLiteral("ParentPort")] = ifName;
             l2[QStringLiteral("ID")] = tag;
             vport[QStringLiteral("VLAN")] = l2;
-            addAddressing(vport, vlan, tr("VLAN %1 on %2").arg(tag).arg(ifName));
+            addAddressing(vport, vlan, tr("VLAN %1 on %2").arg(tag).arg(ifName), field, vlanKey);
             if (vlanMgmt)
                 addProxy(vport, proxy, withLegacyCertKey, &certsPlaced);
             ports.append(vport);
@@ -370,6 +389,7 @@ QByteArray buildOverrideJsonImpl(const QVariantMap &config, bool withLegacyCertK
         anyMgmt = true;
     }
 
+    if (field) *field = QStringLiteral("network.0.management");
     if (!anyMgmt)
         fail(tr("No interface is marked as management. The device needs at least one to reach the controller."));
 
@@ -523,15 +543,15 @@ QByteArray EveConfigurator::readCertificateAsPem(const QString &path, const QStr
 
 // ── DevicePortConfig/override.json ────────────────────────────────────────────
 
-QByteArray EveConfigurator::buildOverrideJson(const QVariantMap &config)
+QByteArray EveConfigurator::buildOverrideJson(const QVariantMap &config, QString *field)
 {
     // A bootstrap config replaces this file: EVE-OS ignores it when one is present.
     if (!str(config, "bootstrapConfigPath").isEmpty())
         return QByteArray();
 
-    QByteArray json = buildOverrideJsonImpl(config, true);
+    QByteArray json = buildOverrideJsonImpl(config, true, field);
     if (json.size() > MaxOverrideJsonBytes)
-        json = buildOverrideJsonImpl(config, false);   // without the copy for old releases
+        json = buildOverrideJsonImpl(config, false, field);   // without the copy for old releases
     if (json.size() > MaxOverrideJsonBytes)
         fail(tr("The network settings take %1 KB, and EVE-OS accepts at most %2 KB. "
                 "Use fewer or smaller proxy certificates, or a PAC URL in place of a PAC file.")
@@ -541,7 +561,7 @@ QByteArray EveConfigurator::buildOverrideJson(const QVariantMap &config)
 
 // ── grub.cfg ──────────────────────────────────────────────────────────────────
 
-QByteArray EveConfigurator::buildGrubBlock(const QVariantMap &config)
+QByteArray EveConfigurator::buildGrubBlock(const QVariantMap &config, QString *field)
 {
     const QString hardware = str(config, "hardware");
     QString installDisk = str(config, "installDisk");
@@ -565,18 +585,22 @@ QByteArray EveConfigurator::buildGrubBlock(const QVariantMap &config)
         args << QStringLiteral("rootdelay=10");
     }
     if (!installDisk.isEmpty()) {
+        if (field) *field = QStringLiteral("install.disk");
         strip << QStringLiteral("eve_install_disk");
         args << QStringLiteral("eve_install_disk=%1").arg(checkedDiskList(installDisk, tr("Install disk")));
     }
     if (!persistDisk.isEmpty()) {
+        if (field) *field = QStringLiteral("install.persist");
         strip << QStringLiteral("eve_persist_disk");
         args << QStringLiteral("eve_persist_disk=%1").arg(checkedDiskList(persistDisk, tr("Persist disk")));
     }
     if (!nukeDisks.isEmpty()) {
+        if (field) *field = QStringLiteral("install.wipe");
         strip << QStringLiteral("eve_nuke_disks");
         args << QStringLiteral("eve_nuke_disks=%1").arg(checkedDiskList(nukeDisks, tr("Disks to wipe")));
     }
     if (!softSerial.isEmpty()) {
+        if (field) *field = QStringLiteral("install.serial");
         args << QStringLiteral("eve_soft_serial=%1")
                     .arg(checkedToken(softSerial, tr("Soft serial number"), QStringLiteral("A-Za-z0-9._-"),
                                       tr("letters, digits, \".\", \"-\" and \"_\"")));
@@ -888,10 +912,11 @@ struct Prepared {
 
 } // namespace
 
-static Prepared prepare(const QVariantMap &config)
+static Prepared prepare(const QVariantMap &config, QString *field)
 {
     Prepared p;
 
+    if (field) *field = QStringLiteral("controller.address");
     p.controllerUrl = str(config, "controllerUrl");
     if (!p.controllerUrl.isEmpty()) {
         // A host name with an optional port; people paste URLs, so take those apart
@@ -906,16 +931,21 @@ static Prepared prepare(const QVariantMap &config)
         p.controllerUrl = host;
     }
 
+    if (field) *field = QStringLiteral("controller.rootCert");
     const QString rootCertPath = str(config, "rootCertPath");
     if (!rootCertPath.isEmpty())
         p.rootCert = EveConfigurator::readCertificateAsPem(rootCertPath, tr("controller root certificate"));
 
+    if (field) *field = QStringLiteral("controller.onboardCert");
     const QString onboardCertPath = str(config, "onboardCertPath");
     const QString onboardKeyPath = str(config, "onboardKeyPath");
+    if (field && !onboardCertPath.isEmpty() && onboardKeyPath.isEmpty())
+        *field = QStringLiteral("controller.onboardKey");
     if (onboardCertPath.isEmpty() != onboardKeyPath.isEmpty())
         fail(tr("The onboarding certificate and its key belong together: choose both, or neither."));
     if (!onboardCertPath.isEmpty()) {
         p.onboardCert = EveConfigurator::readCertificateAsPem(onboardCertPath, tr("onboarding certificate"));
+        if (field) *field = QStringLiteral("controller.onboardKey");
         QFile f(onboardKeyPath);
         if (!f.open(QIODevice::ReadOnly))
             fail(tr("Cannot read the onboarding key %1: %2").arg(onboardKeyPath, f.errorString()));
@@ -924,6 +954,7 @@ static Prepared prepare(const QVariantMap &config)
             fail(tr("The onboarding key %1 is not a PEM private key.").arg(onboardKeyPath));
     }
 
+    if (field) *field = QStringLiteral("access.ssh");
     const QString keys = str(config, "authorizedKeys");
     if (!keys.isEmpty()) {
         // EVE-OS accepts "keytype base64 comment" lines only, no options
@@ -941,6 +972,7 @@ static Prepared prepare(const QVariantMap &config)
         p.authorizedKeys = lines.join(QLatin1Char('\n')).toUtf8() + '\n';
     }
 
+    if (field) *field = QStringLiteral("bootstrap.file");
     const QString bootstrapPath = str(config, "bootstrapConfigPath");
     if (!bootstrapPath.isEmpty()) {
         QFile f(bootstrapPath);
@@ -953,8 +985,8 @@ static Prepared prepare(const QVariantMap &config)
             fail(tr("The bootstrap config %1 is empty.").arg(bootstrapPath));
     }
 
-    p.overrideJson = EveConfigurator::buildOverrideJson(config);
-    p.grubBlock = EveConfigurator::buildGrubBlock(config);
+    p.overrideJson = EveConfigurator::buildOverrideJson(config, field);
+    p.grubBlock = EveConfigurator::buildGrubBlock(config, field);
 
     const QString hardware = str(config, "hardware");
     if (hardware == QLatin1String("fr201") || hardware == QLatin1String("fr201-nvme"))
@@ -965,13 +997,14 @@ static Prepared prepare(const QVariantMap &config)
     return p;
 }
 
-QString EveConfigurator::validate(const QVariantMap &config)
+QString EveConfigurator::validate(const QVariantMap &config, QString *field)
 {
     try {
-        prepare(config);
+        prepare(config, field);
     } catch (const std::runtime_error &e) {
         return QString::fromStdString(e.what());
     }
+    if (field) field->clear();
     return QString();
 }
 
@@ -993,7 +1026,7 @@ bool EveConfigurator::apply(DeviceWrapper &dw, const QVariantMap &givenConfig)
     if (!hasAnything(config))
         return false;
 
-    const Prepared p = prepare(config);
+    const Prepared p = prepare(config, nullptr);
     bool anyWritten = false;
 
     const bool needsConfigPartition = !p.controllerUrl.isEmpty() || !p.rootCert.isEmpty() || !p.onboardCert.isEmpty()

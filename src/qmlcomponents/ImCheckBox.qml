@@ -77,7 +77,7 @@ CheckBox {
             x: control.leftPadding
             y: control.height / 2 - height / 2
             radius: 0  // Square checkbox
-            border.color: control.checked ? Style.formControlActiveColor : "#bdbebf"
+            border.color: control.checked ? Style.formControlActiveColor : Style.formControlBorderColor
             border.width: 2
             color: control.checked ? Style.formControlActiveColor : Style.mainBackgroundColor
             

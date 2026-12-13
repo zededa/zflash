@@ -112,7 +112,7 @@ public:
      * memory and reads every file it names. Returns an empty string if it is
      * fine, otherwise the message to show.
      */
-    static QString validate(const QVariantMap &config);
+    static QString validate(const QVariantMap &config, QString *field = nullptr);
 
     /* True if the configuration would change anything in the image. */
     static bool hasAnything(const QVariantMap &config);
@@ -126,13 +126,13 @@ public:
     /* --- generators (also used by the tests) --- */
 
     /* DevicePortConfig/override.json, or empty if no network settings are set. */
-    static QByteArray buildOverrideJson(const QVariantMap &config);
+    static QByteArray buildOverrideJson(const QVariantMap &config, QString *field = nullptr);
 
     /*
      * The block of GRUB commands for the installer options, or empty if none
      * are set. mergeGrubCfg() puts it into an existing grub.cfg.
      */
-    static QByteArray buildGrubBlock(const QVariantMap &config);
+    static QByteArray buildGrubBlock(const QVariantMap &config, QString *field = nullptr);
     static QByteArray mergeGrubCfg(const QByteArray &existing, const QByteArray &block);
 
     /* config.txt with the two changes the OnLogic FR201 needs. */

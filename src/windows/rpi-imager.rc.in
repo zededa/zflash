@@ -12,7 +12,8 @@ PRODUCTVERSION @IMAGER_VERSION_MAJOR@,@IMAGER_VERSION_MINOR@,@IMAGER_VERSION_PAT
         BLOCK "040904b0"
         {
             VALUE "CompanyName",     "ZEDEDA, Inc."
-            VALUE "FileDescription", "EVE Imager"
+            VALUE "FileDescription", "ZFlash"
+            VALUE "ProductName",     "ZFlash"
             VALUE "FileVersion",     "@IMAGER_VERSION_STR@"
             VALUE "ProductVersion",  "@IMAGER_VERSION_STR@"
         }

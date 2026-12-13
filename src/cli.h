@@ -7,6 +7,7 @@
 
 class ImageWriter;
 class QCoreApplication;
+class QCommandLineParser;
 
 class Cli : public QObject
 {
@@ -14,6 +15,7 @@ class Cli : public QObject
 public:
     explicit Cli(int &argc, char *argv[]);
     virtual ~Cli();
+    static bool processArguments(QCommandLineParser &parser);
     int run();
 
     // What the source argument turns out to be. Split out of run() so the

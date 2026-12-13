@@ -55,8 +55,8 @@ Rectangle {
                     radius: Style.controlBorderRadius - 2
                     color: segment.current ? Style.surface
                          : segment.hovered ? Style.surface2 : "transparent"
-                    border.width: segment.activeFocus ? 2 : (segment.current ? 1 : 0)
-                    border.color: segment.activeFocus ? Style.accent : Style.border
+                    border.width: segment.visualFocus ? 2 : (segment.current ? 1 : 0)
+                    border.color: segment.visualFocus ? Style.accent : Style.border
                 }
                 contentItem: Text {
                     id: label
@@ -64,7 +64,7 @@ Rectangle {
                     font.family: Style.fontFamily
                     font.pointSize: Style.fontSizeDescription
                     font.weight: Style.fontWeightMedium
-                    color: segment.current ? Style.text : Style.muted
+                    color: segment.current ? Style.accentText : Style.muted
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }

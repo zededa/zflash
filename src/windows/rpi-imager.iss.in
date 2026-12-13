@@ -1,10 +1,10 @@
-#define MyAppName "EVE Imager"
+#define MyAppName "ZFlash"
 #define MyAppVersion "@IMAGER_VERSION_STR@"
 #define MyAppPublisher "ZEDEDA, Inc."
 #define RaspberryPiSoftwareURL "https://www.zededa.com"
-#define ImagerRepoRootURL "https://github.com/michiel-zededa/eve-imager"
-#define ImagerRepoIssuesURL "https://github.com/michiel-zededa/eve-imager/issues"
-#define MyAppExeName "eve-imager.exe"
+#define ImagerRepoRootURL "https://github.com/zededa/zflash"
+#define ImagerRepoIssuesURL "https://github.com/zededa/zflash/issues"
+#define MyAppExeName "ZFlash.exe"
 
 [Setup]
 AppId={{46C75BF3-E267-4834-AE1D-BEB77E05BFA1}
@@ -15,12 +15,12 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#RaspberryPiSoftwareURL}
 AppSupportURL={#ImagerRepoIssuesURL}
 AppUpdatesURL={#ImagerRepoRootURL}
-DefaultDirName={autopf}\EVE Imager
-DefaultGroupName=EVE Imager
+DefaultDirName={autopf}\ZFlash
+DefaultGroupName=ZFlash
 AllowNoIcons=yes
 LicenseFile=@CMAKE_BINARY_DIR@\deploy\license.txt
 OutputDir=@CMAKE_BINARY_DIR@\installer
-OutputBaseFilename=imager-{#MyAppVersion}
+OutputBaseFilename=ZFlash-{#MyAppVersion}
 SetupIconFile=@CMAKE_SOURCE_DIR@\icons\eve-imager.ico
 WizardImageFile=@CMAKE_SOURCE_DIR@\icons\eve-wizard-image.bmp,@CMAKE_SOURCE_DIR@\icons\eve-wizard-image-2x.bmp
 WizardSmallImageFile=@CMAKE_SOURCE_DIR@\icons\eve-wizard-small.bmp,@CMAKE_SOURCE_DIR@\icons\eve-wizard-small-2x.bmp
@@ -89,13 +89,13 @@ Root: HKLM; Subkey: "Software\Classes\RPI_IMAGINGUTILITY\shell\open\command"; Va
 ; Extension defined in src/config.h (MANIFEST_EXTENSION)
 Root: HKLM; Subkey: "Software\Classes\.rpi-imager-manifest"; ValueType: string; ValueName: ""; ValueData: "RPI_IMAGER_MANIFEST"; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\Classes\.rpi-imager-manifest"; ValueType: string; ValueName: "Content Type"; ValueData: "application/vnd.raspberrypi.imager-manifest+json"; Flags: uninsdeletekey
-Root: HKLM; Subkey: "Software\Classes\RPI_IMAGER_MANIFEST"; ValueType: string; ValueName: ""; ValueData: "EVE Imager Manifest"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Classes\RPI_IMAGER_MANIFEST"; ValueType: string; ValueName: ""; ValueData: "ZFlash Manifest"; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\Classes\RPI_IMAGER_MANIFEST\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\Classes\RPI_IMAGER_MANIFEST\shell\open"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\Classes\RPI_IMAGER_MANIFEST\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey
 
 ; Register rpi-imager:// URL protocol handler
-Root: HKCR; Subkey: "rpi-imager"; ValueType: string; ValueName: ""; ValueData: "URL:EVE Imager"; Flags: uninsdeletekey
+Root: HKCR; Subkey: "rpi-imager"; ValueType: string; ValueName: ""; ValueData: "URL:ZFlash"; Flags: uninsdeletekey
 Root: HKCR; Subkey: "rpi-imager"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Flags: uninsdeletekey
 Root: HKCR; Subkey: "rpi-imager\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},1"; Flags: uninsdeletekey
 Root: HKCR; Subkey: "rpi-imager\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\rpi-imager-callback-relay.exe"" ""%1"""; Flags: uninsdeletekey
@@ -473,7 +473,7 @@ begin
 
   // Old Inno (by old AppId)
   if TryGetOldInnoUninstall(Cmd, Args) then begin
-    if MsgBox('A previous EVE Imager installation was detected. It will be removed before continuing. Proceed?',
+    if MsgBox('A previous installation was detected. It will be removed before continuing. Proceed?',
               mbConfirmation, MB_YESNO) <> IDYES then
     begin Result := False; Exit; end;
 
@@ -484,7 +484,7 @@ begin
   end
   // Old NSIS (name-based)
   else if TryGetOldNsisUninstall(Cmd, Args) then begin
-    if MsgBox('A previous EVE Imager installation was detected. It will be removed before continuing. Proceed?',
+    if MsgBox('A previous installation was detected. It will be removed before continuing. Proceed?',
               mbConfirmation, MB_YESNO) <> IDYES then
     begin Result := False; Exit; end;
 
@@ -591,18 +591,18 @@ var
   pid: Integer;
 begin
   // make sure app not running
-  running := FindProcess('eve-imager.exe', pid);
+  running := FindProcess('ZFlash.exe', pid);
   if running then begin
-    if MsgBox('EVE Imager is running and needs to be closed before continuing. Close it now?',
+    if MsgBox('ZFlash is running and needs to be closed before continuing. Close it now?',
               mbConfirmation, MB_YESNO) <> IDYES then
     begin Result := False; Exit; end;
     
-    ShellExec('', 'taskkill.exe', '/IM eve-imager.exe /F', '', SW_HIDE, ewWaitUntilTerminated, rc);
+    ShellExec('', 'taskkill.exe', '/IM ZFlash.exe /F', '', SW_HIDE, ewWaitUntilTerminated, rc);
     // taskkill may fail if process exited between detection and kill attempt (race condition)
     // Re-check if process is actually still running
     Sleep(500); // Give process time to fully terminate
-    if FindProcess('eve-imager.exe', pid) then begin
-      MsgBox('Failed to close EVE Imager. Please close it manually and try again.', mbError, MB_OK);
+    if FindProcess('ZFlash.exe', pid) then begin
+      MsgBox('Failed to close ZFlash. Please close it manually and try again.', mbError, MB_OK);
       Result := False; Exit;
     end;
   end;

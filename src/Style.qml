@@ -7,6 +7,7 @@ pragma Singleton
 
 import QtQuick
 import RpiImager
+import "ThemeColors.js" as Themes
 
 Item {
     id: root
@@ -27,49 +28,84 @@ Item {
     function scaled(base) { return Math.round(base * textScale) }
 
     // === THEME ===
-    // The look follows the ZEDEDA product UI (the same tokens as the EVE Netboot
-    // Installer web UI): a light grey page, white cards with thin borders, one
-    // purple accent, status pills. Every colour below has a light and a dark
-    // value; nothing else in the QML should hard-code a colour.
-    //
-    // themeMode is "system" (follow the OS), "light" or "dark". main.qml loads
-    // it from the settings and the appearance button in the top bar changes it.
+    // Keep the stored preference separate from the resolved system appearance.
     property string themeMode: "system"
-    readonly property bool dark: themeMode === "dark"
-                                 || (themeMode !== "light" && Qt.styleHints.colorScheme === Qt.ColorScheme.Dark)
+    readonly property var themeOptions: [
+        { key: "light", name: qsTr("Light") },
+        { key: "dark", name: qsTr("Dark") },
+        { key: "solarized", name: qsTr("Solarized") },
+        { key: "funky", name: qsTr("Funky") },
+        { key: "ocean", name: qsTr("Ocean") },
+        { key: "deep-ocean", name: qsTr("Deep Ocean") },
+        { key: "system", name: qsTr("System") }
+    ]
+    function themeIndex(mode) {
+        return themeOptions.findIndex(option => option.key === mode)
+    }
+    readonly property string systemTheme: Qt.styleHints.colorScheme === Qt.ColorScheme.Dark ? "dark" : "light"
+    function colorsFor(mode) {
+        return Themes.palettes[mode === "system" ? systemTheme : mode]
+    }
+    readonly property var colors: colorsFor(themeMode)
+    readonly property bool dark: colors.dark
+    readonly property url productWordmark: Qt.resolvedUrl(dark ? "icons/zflash-on-dark.svg" : "icons/zflash-on-light.svg")
 
-    // --- Base palette ---
-    readonly property color bg:            dark ? "#1d1e21" : "#f7f7f9"   // window / page
-    readonly property color surface:       dark ? "#26272b" : "#ffffff"   // cards, inputs, dialogs
-    readonly property color surface2:      dark ? "#2e3035" : "#f2f3f5"   // hover fill, chips, tracks
-    readonly property color border:        dark ? "#3a3c42" : "#e5e7eb"
-    readonly property color text:          dark ? "#e8e8ea" : "#1f2328"
-    readonly property color muted:         dark ? "#9b9da5" : "#6b7079"   // secondary text
-    readonly property color disabledText:  dark ? "#6f7178" : "#9a9da3"
-    readonly property color accent:        dark ? "#a78bfa" : "#7c3aed"   // primary buttons, active markers
-    readonly property color accentStrong:  dark ? "#c4b5fd" : "#6d28d9"   // hover / pressed
-    readonly property color accentSoft:    dark ? "#352f4d" : "#ede8fd"   // selected rows, active step
-    readonly property color accentText:    dark ? "#c4b5fd" : "#6d28d9"   // links, text on accentSoft
-    readonly property color accentContrast:      dark ? "#1d1e21" : "#ffffff"   // text on accent
-    readonly property color scrim:         dark ? Qt.rgba(0, 0, 0, 0.55) : Qt.rgba(0.06, 0.09, 0.16, 0.35)
+    // Only stable keys are stored in settings. Resolve artwork from the bundled options.
+    property string iconMode: "default"
+    readonly property var iconOptions: [
+        { key: "default", name: qsTr("Default"), source: Qt.resolvedUrl("icons/zflash-mark.svg") },
+        { key: "classic", name: qsTr("Classic"), source: Qt.resolvedUrl("icons/app-icon.svg") },
+        { key: "classic-dark", name: qsTr("Classic Dark"), source: Qt.resolvedUrl("icons/app-icon-dark.svg") }
+    ].concat(themeOptions.filter(option => option.key !== "system").map(option => ({
+        key: option.key, name: option.name,
+        source: Qt.resolvedUrl("icons/app-icon-theme-" + option.key + ".svg")
+    })))
+    function iconFor(key) {
+        return iconOptions.find(option => option.key === key) || iconOptions[0]
+    }
+    readonly property var selectedIcon: iconFor(iconMode)
+    readonly property url desktopIcon: selectedIcon.key !== "default" ? selectedIcon.source
+                                     : Qt.platform.os === "osx" ? ""
+                                     : iconFor(dark ? "classic-dark" : "classic").source
 
-    // --- Status (text / fill / border), used by pills and banners ---
-    readonly property color ok:            dark ? "#7ad19b" : "#1e7b46"
-    readonly property color okBg:          dark ? "#1f3a2a" : "#e8f5ee"
-    readonly property color okBorder:      dark ? "#2f5a40" : "#b5dfc5"
-    readonly property color warn:          dark ? "#e2c773" : "#6b5413"
-    readonly property color warnBg:        dark ? "#3a3320" : "#f4efe2"
-    readonly property color warnBorder:    dark ? "#5a4d2a" : "#d9c99c"
-    readonly property color err:           dark ? "#f2938a" : "#b42318"
-    readonly property color errBg:         dark ? "#43231f" : "#fdecea"
-    readonly property color errBorder:     dark ? "#6b332d" : "#f3bab4"
-    readonly property color info:          dark ? "#a9b4f5" : "#3743a6"
-    readonly property color infoBg:        dark ? "#262c4a" : "#eaedfb"
-    readonly property color infoBorder:    dark ? "#39426e" : "#bcc5f1"
-    readonly property color neutral:       dark ? "#c4b5fd" : "#5b21b6"
-    readonly property color neutralBg:     dark ? "#332c4a" : "#f1ecfd"
-    readonly property color neutralBorder: dark ? "#4b4170" : "#d6c8f8"
-    readonly property color track:         dark ? "#34363c" : "#eceef1"   // progress bar track
+    function tint(base: color, ink: color, amount: real): color {
+        return Qt.tint(base, Qt.rgba(ink.r, ink.g, ink.b, amount))
+    }
+
+    readonly property color bg: colors.background
+    readonly property color surface: colors.card
+    readonly property color surface2: colors.muted
+    readonly property color border: colors.border
+    readonly property color inputBorder: colors.input
+    readonly property color text: colors.foreground
+    // Keep text readable on tinted cards, selected rows and primary buttons.
+    readonly property color muted: themeMode === "funky"
+                                   ? tint(colors.mutedForeground, text, 0.1) : colors.mutedForeground
+    readonly property color disabledText: colors.inputDisabledFg
+    readonly property color accent: colors.primary
+    readonly property color accentStrong: dark ? colors.btnPrimaryHover : Qt.darker(accent, 1.12)
+    readonly property color accentSoft: tint(surface, accent, 0.10)
+    readonly property color accentText: themeMode === "solarized" ? Qt.darker(accent, 1.35) : accent
+    readonly property color accentContrast: themeMode === "solarized" ? "#ffffff" : colors.primaryForeground
+    readonly property color scrim: Qt.rgba(0, 0, 0, dark ? 0.55 : 0.35)
+
+    // Status pills, banners and progress
+    readonly property color ok: colors.badgeOnlineFg
+    readonly property color okBg: colors.badgeOnlineBg
+    readonly property color okBorder: colors.badgeOnlineBorder
+    readonly property color warn: colors.statusSuspect
+    readonly property color warnBg: Qt.rgba(warn.r, warn.g, warn.b, 0.10)
+    readonly property color warnBorder: Qt.rgba(warn.r, warn.g, warn.b, 0.40)
+    readonly property color err: themeMode === "deep-ocean" ? colors.alertErrorFg : colors.badgeErrorFg
+    readonly property color errBg: colors.badgeErrorBg
+    readonly property color errBorder: colors.badgeErrorBorder
+    readonly property color info: colors.badgeInfoFg
+    readonly property color infoBg: colors.badgeInfoBg
+    readonly property color infoBorder: colors.badgeInfoBorder
+    readonly property color neutral: accentText
+    readonly property color neutralBg: accentSoft
+    readonly property color neutralBorder: tint(surface, accent, 0.35)
+    readonly property color track: colors.progressBg
 
     // === COLORS — role tokens used throughout the QML ===
     readonly property color mainBackgroundColor: bg
@@ -84,7 +120,7 @@ Item {
     readonly property color raspberryRed: accent
     readonly property color transparent: "transparent"
 
-    // Secondary button (white with a border)
+    // Secondary button
     readonly property color buttonBackgroundColor: surface
     readonly property color buttonForegroundColor: text
     readonly property color buttonFocusedBackgroundColor: surface2
@@ -116,13 +152,13 @@ Item {
     readonly property color textDescriptionColor: muted
 
     // Sidebar
-    readonly property color sidebarActiveBackgroundColor: accentSoft
-    readonly property color sidebarTextOnActiveColor: accentText
-    readonly property color sidebarTextOnInactiveColor: text
+    readonly property color sidebarActiveBackgroundColor: tint(sidebarBackgroundColour, colors.sidebarPrimary, 0.10)
+    readonly property color sidebarTextOnActiveColor: themeMode === "solarized" ? accentText : colors.sidebarPrimary
+    readonly property color sidebarTextOnInactiveColor: colors.sidebarForeground
     readonly property color sidebarTextDisabledColor: muted
     readonly property color sidebarControlBorderColor: border
-    readonly property color sidebarBackgroundColour: bg
-    readonly property color sidebarBorderColour: border
+    readonly property color sidebarBackgroundColour: colors.sidebarBackground
+    readonly property color sidebarBorderColour: colors.sidebarBorder
 
     // Metadata / captions in list views
     readonly property color textMetadataColor: muted
@@ -142,7 +178,7 @@ Item {
     readonly property color formLabelErrorColor: err
     readonly property color formLabelDisabledColor: disabledText
     readonly property color formControlActiveColor: accent
-    readonly property color formControlBorderColor: dark ? "#55585f" : "#c4c7cc"   // unchecked boxes / radios
+    readonly property color formControlBorderColor: tint(surface, text, 0.52)   // unchecked boxes / radios
 
     readonly property color embeddedModeInfoTextColor: accentContrast
 
@@ -217,8 +253,7 @@ Item {
     readonly property int listItemPadding: scaled(15)
     readonly property int cardPadding: scaled(20)
     readonly property int scrollBarWidth: scaled(10)
-    readonly property int sidebarWidth: scaled(220)
-    readonly property int topBarHeight: scaled(52)
+    readonly property int sidebarWidth: scaled(236)
     readonly property int sidebarMinWidth: scaled(150)
     readonly property int sidebarMaxWidth: scaled(350)
     readonly property int sidebarDragHandleWidth: scaled(8)
@@ -234,7 +269,7 @@ Item {
     readonly property int sidebarItemBorderRadiusEmbedded: 0
     readonly property int buttonBorderRadiusEmbedded: 0
     // Sidebar item heights
-    readonly property int sidebarItemHeight: buttonHeightStandard
+    readonly property int sidebarItemHeight: scaled(54)
     readonly property int sidebarSubItemHeight: sidebarItemHeight - scaled(12)
 
     // === LAYOUT (scaled by text scale factor) ===

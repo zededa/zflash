@@ -124,7 +124,10 @@ public:
     static void setDesktopSandboxed(bool sandboxed) { s_desktopSandboxed = sandboxed; }
 
     Q_PROPERTY(WriteState writeState READ writeState NOTIFY writeStateChanged)
-    Q_PROPERTY(EjectState ejectState READ ejectState NOTIFY ejectStateChanged)
+    Q_PROPERTY(bool writeVerified READ writeVerified NOTIFY writeStateChanged)
+    Q_PROPERTY(bool driveEjected READ driveEjected NOTIFY writeStateChanged)
+    bool writeVerified() const { return _writeVerified; }
+    bool driveEjected() const { return _driveEjected; }
     Q_PROPERTY(bool isOsListUnavailable READ isOsListUnavailable NOTIFY osListUnavailableChanged)
     Q_PROPERTY(bool screenReaderActive READ isScreenReaderActive NOTIFY screenReaderActiveChanged)
     Q_PROPERTY(PrivilegedHelperState privilegedHelperState
@@ -145,6 +148,11 @@ public:
      * compressed: save it zstd-compressed (a .raw.zst).
      */
     Q_INVOKABLE void setDstFile(const QString &path, bool compressed = false);
+    Q_INVOKABLE QString localFilePath(const QUrl &url) const { return url.toLocalFile(); }
+    Q_INVOKABLE QUrl localFileUrl(const QString &path) const { return QUrl::fromLocalFile(path); }
+    Q_INVOKABLE bool sameImageFile(const QString &source, const QString &output, bool compressed) const;
+    Q_INVOKABLE bool selectDrive(const QString &device, quint64 size, bool system);
+    Q_INVOKABLE bool destinationMatches(const QString &device) const;
     /* True if the destination is an image file */
     Q_INVOKABLE bool dstIsFile() const { return _dstIsFile; }
     /* Folder to suggest for saving: the Downloads folder of the person using the app */
@@ -488,6 +496,7 @@ public:
     Q_INVOKABLE void setEveConfig(const QVariantMap &config);
     /* Checks an EVE-OS configuration (reads the files it names, builds what
        would be written). Returns "" if it is fine, else the message to show. */
+    Q_INVOKABLE QVariantMap eveConfigIssue(const QVariantMap &config);
     Q_INVOKABLE QString eveConfigError(const QVariantMap &config);
     /* What a certificate file holds, for display next to the file name:
        { ok, error, subject, expires, expired, count } */
@@ -864,6 +873,11 @@ protected:
     quint64 _downloadLen, _extrLen, _devLen, _dlnow, _verifynow;
     DriveListModel _drivelist;
     bool _selectedDeviceValid;
+    QPersistentModelIndex _selectedRow;
+    bool _checkDrive = false;
+    bool _systemDrive = false;
+    bool _writeVerified = false;
+    bool _driveEjected = false;
     bool _dstIsFile = false;
     bool _dstFileCompressed = false;
     void _setUpThreadDestination();

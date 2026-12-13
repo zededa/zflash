@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>ZFlash · Classic</title>
+  <defs>
+    <radialGradient id="tile" cx="0.85" cy="0.13" r="1.02">
+      <stop offset="0" stop-color="#ff5700" />
+      <stop offset="0.28" stop-color="#f34d00" />
+      <stop offset="0.67" stop-color="#c43e00" />
+      <stop offset="1" stop-color="#9b3100" />
+    </radialGradient>
+    <radialGradient id="warm" cx="0" cy="0.96" r="0.53">
+      <stop offset="0" stop-color="#c34b02" />
+      <stop offset="1" stop-color="#ba4000" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" fill="url(#tile)" />
+  <rect width="128" height="128" fill="url(#warm)" opacity=".55" />
+  <path d="M64 32H72L68 56H88L56 104L60 80H40Z" fill="#ffffff" />
+</svg>

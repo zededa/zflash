@@ -63,6 +63,9 @@ ComboBox {
     readonly property int itemHeight: 40
     readonly property int wheelScrollItems: 3
     
+    property real minimumPopupWidth: 0
+    property color fieldColor: Style.bg
+
     // Configuration
     selectTextByMouse: true
     editable: false
@@ -77,10 +80,10 @@ ComboBox {
 
     background: Rectangle {
         radius: (root.imageWriter && root.imageWriter.isEmbeddedMode()) ? Style.buttonBorderRadiusEmbedded : Style.controlBorderRadius
-        color: root.enabled ? Style.surface : Style.surface2
+        color: root.enabled ? root.fieldColor : Style.surface2
         border.color: root.indicateError ? Style.err
-                      : (root.activeFocus || root.popup.visible) ? Style.accent : Style.border
-        border.width: (root.activeFocus || root.popup.visible) ? 2 : 1
+                      : root.visualFocus ? Style.accent : Style.inputBorder
+        border.width: root.visualFocus ? 2 : 1
         antialiasing: true
     }
 
@@ -97,7 +100,8 @@ ComboBox {
         y: (root.height - height) / 2
         name: "chevron-down"
         size: Style.scaled(16)
-        color: root.enabled ? Style.muted : Style.disabledText
+        rotation: root.popup.visible ? 180 : 0
+        color: !root.enabled ? Style.disabledText : root.popup.visible ? Style.accentText : Style.muted
     }
     
     ListModel {
@@ -202,9 +206,9 @@ ComboBox {
                 // Negative delta = scroll down = next item (increase index)
                 // Positive delta = scroll up = previous item (decrease index)
                 if (dy < 0 && root.currentIndex < root.model.length - 1) {
-                    root.currentIndex++
+                    root.incrementCurrentIndex()
                 } else if (dy > 0 && root.currentIndex > 0) {
-                    root.currentIndex--
+                    root.decrementCurrentIndex()
                 }
                 event.accepted = true
             }
@@ -214,16 +218,17 @@ ComboBox {
     // Provide a default popup with filter-as-you-type search
     popup: Popup {
         id: popupComponent
-        padding: 0
-        y: root.height
-        width: root.width
+        padding: Style.scaled(5)
+        y: root.height + Style.scaled(5)
+        margins: Style.spacingTiny
+        width: Math.max(root.width, root.minimumPopupWidth)
         // Cap height to available space between the combo box bottom and window bottom
         height: {
-            var ideal = Math.min(300, Math.max(150, root.model.length * root.itemHeight))
+            var ideal = Math.min(Style.scaled(300), Math.max(1, root.count) * root.itemHeight + padding * 2)
             var win = root.Window.window
             if (win) {
                 var globalY = root.mapToItem(null, 0, root.height).y
-                var margin = 8
+                var margin = Style.spacingTiny + Style.scaled(5)
                 var available = win.height - globalY - margin
                 return Math.max(root.itemHeight * 2, Math.min(ideal, available))
             }
@@ -256,7 +261,7 @@ ComboBox {
         }
         
         background: Rectangle {
-            color: Style.surface
+            color: Style.dark ? Style.surface2 : Style.surface
             radius: (root.imageWriter && root.imageWriter.isEmbeddedMode()) ? Style.sectionBorderRadiusEmbedded : Style.controlBorderRadius
             border.color: Style.popupBorderColor
             border.width: Style.sectionBorderWidth
@@ -336,27 +341,36 @@ ComboBox {
                 required property int originalIndex
                 required property int index
                 
-                // Not parent.width. A delegate's parent is the view's
-                // contentItem, whose width is derived from the delegates in
-                // it, so asking it for a width closes a loop: Qt detects it,
-                // abandons the binding and leaves the delegate whatever
-                // width it last had. The view itself is anchored and knows.
-                width: filterDelegate.ListView.view ? filterDelegate.ListView.view.width : 0
+                width: dropdownList.width
                 height: root.itemHeight
                 padding: 0
                 leftPadding: Style.spacingTiny
-                rightPadding: Style.spacingTiny
+                rightPadding: Style.spacingTiny + (dropdownList.contentHeight > dropdownList.height ? Style.scrollBarWidth : 0)
                 topPadding: 0
                 bottomPadding: 0
 
-                contentItem: Text {
-                    text: filterDelegate.displayText
-                    font: root.font
-                    elide: Text.ElideRight
-                    verticalAlignment: Text.AlignVCenter
-                    leftPadding: Style.spacingXSmall
-                    color: root.indicateError ? Style.formLabelErrorColor
-                         : filterDelegate.highlighted ? Style.accentText : Style.text
+                contentItem: Item {
+                    Text {
+                        anchors.left: parent.left
+                        anchors.right: mark.left
+                        anchors.rightMargin: Style.spacingTiny
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: filterDelegate.displayText
+                        textFormat: Text.PlainText
+                        font: root.font
+                        elide: Text.ElideRight
+                        color: root.indicateError ? Style.formLabelErrorColor : Style.text
+                    }
+                    Text {
+                        id: mark
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.currentIndex === filterDelegate.originalIndex ? "✓" : ""
+                        font.pixelSize: Style.scaled(17)
+                        font.weight: Style.fontWeightSemiBold
+                        color: Style.accentText
+                        Accessible.ignored: true
+                    }
                 }
 
                 // The list's own highlight marks the current row; this only adds hover
@@ -364,7 +378,7 @@ ComboBox {
                     anchors.fill: parent
                     anchors.margins: 2
                     radius: Style.controlBorderRadius - 2
-                    color: filterDelegate.hovered && !filterDelegate.highlighted ? Style.surface2 : "transparent"
+                    color: filterDelegate.hovered && !filterDelegate.highlighted ? Style.tint(Style.surface2, Style.text, 0.08) : "transparent"
                 }
                 
                 highlighted: dropdownList.currentIndex === filterDelegate.index
@@ -440,7 +454,7 @@ ComboBox {
             
             // Custom highlight that respects popup border radius
             highlight: Rectangle {
-                color: Style.listViewHighlightColor
+                color: Style.tint(Style.surface2, Style.text, 0.10)
                 radius: (root.imageWriter && root.imageWriter.isEmbeddedMode()) ? Style.sectionBorderRadiusEmbedded : Style.controlBorderRadius - 2
                 border.width: 0
                 antialiasing: true
