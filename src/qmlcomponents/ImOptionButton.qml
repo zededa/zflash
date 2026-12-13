@@ -58,7 +58,7 @@ Item {
         text: control.text
     }
 
-    implicitHeight: Math.max(Style.buttonHeightStandard - 8, 28)
+    implicitHeight: Math.max(textColumn.implicitHeight, optionButton.implicitHeight)
     implicitWidth: label.implicitWidth + optionButton.implicitWidth + Style.cardPadding
 
     RowLayout {

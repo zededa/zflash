@@ -158,30 +158,23 @@ BaseDialog {
         }
     }
 
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: Style.spacingMedium
-        Item { Layout.fillWidth: true }
-
-        ImButtonRed {
+    ImDialogActions {
+        ImButton {
             id: cancelButton
-            objectName: "systemDriveCancelButton"
-            text: qsTr("CANCEL")
+            text: CommonStrings.cancel
             accessibleDescription: qsTr("Cancel operation and return to storage selection to choose a different device")
-            activeFocusOnTab: true
             onClicked: {
                 root.close()
                 root.cancelled()
             }
         }
 
-        ImButton {
+        ImButtonRed {
             id: continueButton
-            objectName: "systemDriveContinueButton"
-            text: qsTr("CONTINUE")
+            destructive: true
+            text: CommonStrings.continueText
             accessibleDescription: qsTr("Proceed to write the image to this system drive after confirming the drive name")
             enabled: root.driveName.length > 0 && nameInput.text === root.driveName
-            activeFocusOnTab: true
             onClicked: {
                 if (!enabled) return
                 root.close()

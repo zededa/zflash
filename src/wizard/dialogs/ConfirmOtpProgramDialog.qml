@@ -185,17 +185,11 @@ BaseDialog {
         }
     }
 
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: Style.spacingMedium
-        Item { Layout.fillWidth: true }
-
+    ImDialogActions {
         ImButton {
             id: cancelButton
-            objectName: "otpCancelButton"
-            text: qsTr("CANCEL")
+            text: CommonStrings.cancel
             accessibleDescription: qsTr("Cancel OTP programming and return to previous screen")
-            activeFocusOnTab: true
             onClicked: {
                 root.close()
                 root.cancelled()
@@ -204,11 +198,10 @@ BaseDialog {
 
         ImButtonRed {
             id: programButton
-            objectName: "otpProgramButton"
-            text: qsTr("PROGRAM OTP")
+            text: qsTr("Program OTP")
+            destructive: true
             accessibleDescription: qsTr("Permanently program the secure boot key into device OTP memory")
             enabled: confirmInput.text === root.deviceSerial && root.deviceSerial !== ""
-            activeFocusOnTab: true
             onClicked: {
                 if (!enabled) return
                 root.close()

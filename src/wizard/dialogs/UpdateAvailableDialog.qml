@@ -75,18 +75,12 @@ BaseDialog {
         Layout.fillWidth: true
     }
 
-    RowLayout {
-        Layout.fillWidth: true
-        Layout.topMargin: Style.spacingSmall
-        spacing: Style.spacingMedium
-        Item { Layout.fillWidth: true }
-
+    ImDialogActions {
         ImButton {
             id: noButton
             objectName: "updateNoButton"
             text: CommonStrings.no
             accessibleDescription: qsTr("Continue using the current version of ZFlash")
-            activeFocusOnTab: true
             onClicked: {
                 root.reject()
             }
@@ -96,11 +90,7 @@ BaseDialog {
             id: yesButton
             objectName: "updateYesButton"
             text: qsTr("Update")
-            // Make the primary action button wider to encourage clicking
-            Layout.minimumWidth: Style.buttonWidthMinimum * 1.5
-            implicitWidth: Style.buttonWidthMinimum * 1.5
             accessibleDescription: qsTr("Open the ZFlash releases page in your browser to download the latest version")
-            activeFocusOnTab: true
             onClicked: {
                 root.openDownloadPage()
                 root.accept()

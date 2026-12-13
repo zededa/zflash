@@ -46,7 +46,7 @@ Item {
     ]
     readonly property var stepDetails: [
         useLocalImage ? eveLocalImagePath.split("/").pop() : eveVersion ? "EVE-OS " + eveVersion.replace(/-lts$/i, "") : "",
-        saveToFile ? saveFilePath.split("/").pop() : selectedStorageName,
+        saveFileInfo ? saveFileInfo.name : selectedStorageName,
         eveConfig.bootstrapConfigPath ? qsTr("Bootstrap config") : eveConfig.controllerUrl || eveConfig.wifiSsid || "",
         ""
     ]
@@ -88,6 +88,17 @@ Item {
     // Set when the image is saved to a file instead of written to a drive
     property string saveFilePath: ""
     readonly property bool saveToFile: saveFilePath.length > 0
+    property var saveFileInfo: null
+    onSaveFilePathChanged: refreshSaveFileInfo()
+
+    function refreshSaveFileInfo() {
+        saveFileInfo = saveFilePath.length ? imageWriter.saveFileInfo(saveFilePath) : null
+    }
+
+    onCurrentStepChanged: {
+        if (currentStep === stepStorageSelection || currentStep === stepWriting)
+            refreshSaveFileInfo()
+    }
 
     // A release has a raw image, which is what gets written to a drive, and
     // usually also an installer ISO and a network boot archive
@@ -456,6 +467,16 @@ Item {
         navigate(step)
     }
 
+    // Completion has a single destination. A late notification must never
+    // navigate away from the result or clear the user's selected destination.
+    Connections {
+        target: root.imageWriter
+        function onSuccess() {
+            if (root.currentStep === root.stepWriting && root.imageWriter.writeState === ImageWriter.Succeeded)
+                root.jumpToStep(root.stepDone)
+        }
+    }
+
     function previousStep() {
         navigate(currentStep - 1)
     }
@@ -510,7 +531,7 @@ Item {
                 id: sidebarHead
                 anchors.top: parent.top
                 anchors.left: parent.left
-                anchors.topMargin: Style.spacingExtraLarge
+                anchors.topMargin: Math.max(Style.spacingExtraLarge, root.SafeArea.margins.top + Style.spacingSmall)
                 anchors.leftMargin: Style.cardPadding + Style.spacingXSmall
                 width: Math.min(Style.scaled(156), sidebar.width - anchors.leftMargin - Style.spacingSmall)
                 height: Math.round(width * 40 / 146)
@@ -863,9 +884,6 @@ Item {
         WritingStep {
             wizardContainer: root
             appOptionsButton: optionsButton
-            onNextClicked: {
-                if (isComplete) root.nextStep()
-            }
             onBackClicked: root.previousStep()
         }
     }

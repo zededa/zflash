@@ -210,6 +210,25 @@ else()
     message(FATAL_ERROR "Missing macOS icon assets. Run src/icons/generate-app-icons.py and src/icons/compile-icon.sh.")
 endif()
 
+# The Dock loads this AppKit-only bundle even when ZFlash isn't running.
+add_library(ZFlashDockTile MODULE mac/ZFlashDockTile.m)
+set_target_properties(ZFlashDockTile PROPERTIES PREFIX "" SUFFIX "" AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+target_compile_options(ZFlashDockTile PRIVATE -fobjc-arc)
+target_link_libraries(ZFlashDockTile PRIVATE "${Cocoa}")
+set(DOCK_TILE_DIR "${APP_BUNDLE_PATH}/Contents/PlugIns/ZFlash.docktileplugin/Contents")
+set(DOCK_TILE_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/mac/DockTileInfo.plist")
+file(GLOB DOCK_TILE_ICONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/icons/app-icon*.svg")
+set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS
+    "$<TARGET_FILE:ZFlashDockTile>" "${DOCK_TILE_PLIST}" ${DOCK_TILE_ICONS})
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${DOCK_TILE_DIR}/MacOS" "${DOCK_TILE_DIR}/Resources"
+    COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:ZFlashDockTile>" "${DOCK_TILE_DIR}/MacOS/ZFlashDockTile"
+    COMMAND ${CMAKE_COMMAND} -E copy "${DOCK_TILE_PLIST}" "${DOCK_TILE_DIR}/Info.plist"
+    COMMAND ${CMAKE_COMMAND} -E copy ${DOCK_TILE_ICONS} "${DOCK_TILE_DIR}/Resources"
+    COMMENT "Installing ZFlash Dock tile plug-in"
+    VERBATIM
+)
+
 # MUST be the LAST POST_BUILD step: remove broken symlinks (left by pruning),
 # clear extended attributes, then re-seal the bundle with an ad-hoc signature
 # so macOS code-signature validation passes at launch.

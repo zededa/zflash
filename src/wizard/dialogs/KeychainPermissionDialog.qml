@@ -84,19 +84,12 @@ BaseDialog {
         Layout.fillWidth: true
     }
 
-    RowLayout {
-        id: buttonRow
-        Layout.fillWidth: true
-        spacing: Style.spacingMedium
-        Item { Layout.fillWidth: true }
-
+    ImDialogActions {
         ImButton {
             id: noButton
             objectName: "keychainNoButton"
             text: CommonStrings.no
-            accessibleDescription: qsTr("Leave the keychain alone and type the Wi-Fi password yourself")
-            Layout.preferredWidth: 80
-            activeFocusOnTab: true
+            accessibleDescription: qsTr("Skip keychain access and manually enter the Wi-Fi password")
             onClicked: {
                 root.userAccepted = false
                 root.answeredThisTime = true
@@ -108,9 +101,7 @@ BaseDialog {
             id: yesButton
             objectName: "keychainYesButton"
             text: CommonStrings.yes
-            accessibleDescription: qsTr("Copy the Wi-Fi password from the keychain. macOS will ask for an administrator name and password")
-            Layout.preferredWidth: 80
-            activeFocusOnTab: true
+            accessibleDescription: qsTr("Retrieve the Wi-Fi password from the system keychain using administrator authentication")
             onClicked: {
                 root.userAccepted = true
                 root.answeredThisTime = true

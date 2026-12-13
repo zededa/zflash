@@ -68,27 +68,11 @@ BaseDialog {
         Accessible.ignored: false
     }
 
-    RowLayout {
-        Layout.fillWidth: true
-        // Ensure minimum width accommodates buttons
-        Layout.minimumWidth: keepFilterButton.implicitWidth + showSystemButton.implicitWidth + Style.spacingMedium * 2
-        spacing: Style.spacingSmall
-        Item { Layout.fillWidth: true }
-
+    ImDialogActions {
         ImButton {
             id: keepFilterButton
             text: qsTr("Keep hidden")
-            topInset: 0
-            bottomInset: 0
-            font.capitalization: Font.MixedCase
-            font.weight: Style.fontWeightSemiBold
-            leftPadding: Style.spacingMedium
-            rightPadding: Style.spacingMedium
-            Layout.preferredHeight: Style.scaled(44)
             accessibleDescription: qsTr("Keep system drives hidden to prevent accidental damage to your operating system")
-            activeFocusOnTab: true
-            // Allow button to grow to fit text for this important warning dialog
-            implicitWidth: Math.max(Style.buttonWidthMinimum, implicitContentWidth + leftPadding + rightPadding)
             onClicked: {
                 root.close()
                 root.cancelled()
@@ -99,17 +83,7 @@ BaseDialog {
             id: showSystemButton
             text: qsTr("Show system drives")
             destructive: true
-            topInset: 0
-            bottomInset: 0
-            font.capitalization: Font.MixedCase
-            font.weight: Style.fontWeightSemiBold
-            leftPadding: Style.spacingMedium
-            rightPadding: Style.spacingMedium
-            Layout.preferredHeight: Style.scaled(44)
             accessibleDescription: qsTr("Remove the safety filter and display system drives in the storage device list")
-            activeFocusOnTab: true
-            // Allow button to grow to fit text for this important warning dialog
-            implicitWidth: Math.max(Style.buttonWidthMinimum, implicitContentWidth + leftPadding + rightPadding)
             onClicked: {
                 root.close()
                 root.confirmed()

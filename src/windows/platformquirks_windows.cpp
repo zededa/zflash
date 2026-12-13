@@ -954,6 +954,12 @@ namespace TestAPI {
 }
 #endif
 
+bool prefersReducedMotion()
+{
+    BOOL animations = TRUE;
+    return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0) && !animations;
+}
+
 qreal detectTextScaleFactor()
 {
     // Windows "Make text bigger" accessibility setting affects the system font

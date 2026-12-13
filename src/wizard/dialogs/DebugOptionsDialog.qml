@@ -359,8 +359,6 @@ BaseDialog {
                     objectName: "debugBrowseGadgetButton"
                     text: qsTr("Browse...")
                     accessibleDescription: qsTr("Select a local fastboot gadget boot.img file")
-                    Layout.minimumWidth: 80
-                    activeFocusOnTab: true
                     onClicked: {
                         gadgetFileDialog.open()
                     }
@@ -370,8 +368,6 @@ BaseDialog {
                     objectName: "debugClearGadgetButton"
                     text: qsTr("Clear")
                     accessibleDescription: qsTr("Revert to the default fastboot gadget from GitHub")
-                    Layout.minimumWidth: 60
-                    activeFocusOnTab: true
                     visible: !!gadgetPathText.gadgetPath
                     onClicked: {
                         gadgetPathText.gadgetPath = ""
@@ -523,23 +519,16 @@ BaseDialog {
         Layout.preferredHeight: buttonRow.implicitHeight + Style.cardPadding
         color: Style.titleBackgroundColor
 
-        RowLayout {
+        ImDialogActions {
             id: buttonRow
             anchors.fill: parent
             anchors.margins: Style.cardPadding / 2
-            spacing: Style.spacingMedium
-
-            Item {
-                Layout.fillWidth: true
-            }
 
             ImButton {
                 id: cancelButton
                 objectName: "debugCancelButton"
                 text: CommonStrings.cancel
                 accessibleDescription: qsTr("Close the debug options dialog without saving any changes")
-                Layout.minimumWidth: Style.buttonWidthMinimum
-                activeFocusOnTab: true
                 onClicked: {
                     popup.close();
                 }
@@ -550,8 +539,6 @@ BaseDialog {
                 objectName: "debugApplyButton"
                 text: qsTr("Apply")
                 accessibleDescription: qsTr("Apply the selected debug options")
-                Layout.minimumWidth: Style.buttonWidthMinimum
-                activeFocusOnTab: true
                 onClicked: {
                     popup.applySettings();
                     popup.close();

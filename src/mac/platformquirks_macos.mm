@@ -11,6 +11,7 @@
  */
 
 #include "../platformquirks.h"
+#import "DockIcon.h"
 #include <cstdlib>
 #include <cstdio>
 #include <pthread.h>
@@ -341,6 +342,16 @@ void stopNetworkMonitoring() {
     pthread_mutex_unlock(&g_networkCallbackMutex);
 }
 
+void hideWindowTitle(void* windowHandle) {
+    NSView *view = (__bridge NSView *)windowHandle;
+    view.window.titleVisibility = NSWindowTitleHidden;
+}
+
+void notifyDockIconChanged() {
+    [NSDistributedNotificationCenter.defaultCenter postNotificationName:ZFlashDockIconChanged
+                                                                object:nil];
+}
+
 void bringWindowToForeground(void* windowHandle) {
     @autoreleasepool {
         // Activate the application and bring it to foreground
@@ -515,6 +526,11 @@ DiskResult ejectDisk(const QString& device) {
     return runDiskOperation(bsdNameBytes.constData(), ejectUnmountCallback, 60);
 }
 
+bool prefersReducedMotion()
+{
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+
 qreal detectTextScaleFactor()
 {
     // macOS handles DPI scaling correctly via Retina support.
@@ -525,25 +541,6 @@ qreal detectTextScaleFactor()
 qreal fontDpiCorrection()
 {
     return 1.0;
-}
-
-void logFontEngine()
-{
-    qDebug() << "Font engine: Core Text";
-}
-
-} // namespace PlatformQuirks
-
-namespace PlatformQuirks {
-
-bool canReadFile(const QString &path)
-{
-    return QFileInfo(path).isReadable();
-}
-
-bool isUsbDeviceWithoutDriver(quint16, quint16)
-{
-    return false;
 }
 
 } // namespace PlatformQuirks

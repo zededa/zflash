@@ -91,6 +91,13 @@ namespace PlatformQuirks {
     /** Bring the application window to the foreground (Windows-specific). */
     void bringWindowToForeground(void* windowHandle);
 
+#ifdef Q_OS_MACOS
+    /** Hide the title visually while preserving the window name for macOS. */
+    void hideWindowTitle(void* windowHandle);
+    /** Refresh a pinned Dock tile after the saved icon changes. */
+    void notifyDockIconChanged();
+#endif
+
     /** Check if the application is running with elevated privileges. */
     bool hasElevatedPrivileges();
 
@@ -157,6 +164,11 @@ namespace PlatformQuirks {
 
     /** Determine if scroll direction should be inverted for natural scrolling. */
     bool isScrollInverted(bool qtInvertedFlag);
+
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    /** Current desktop preference for reducing nonessential motion. */
+    bool prefersReducedMotion();
+#endif
 
     /**
      * Check if the user's OS accessibility settings prefer reduced motion.

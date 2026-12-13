@@ -28,10 +28,11 @@ class PlatformHelper : public QObject
 #endif
 
 public:
-    explicit PlatformHelper(QObject *parent = nullptr) : QObject(parent) {}
+    explicit PlatformHelper(QObject *parent = nullptr);
 
 #ifndef CLI_ONLY_BUILD
     Q_INVOKABLE void setAppIcon(const QUrl &source) const;
+    Q_INVOKABLE bool prefersReducedMotion() const;
 #endif
     
     /**
@@ -78,41 +79,10 @@ public:
     Q_PROPERTY(qreal fontDpiCorrection READ fontDpiCorrection CONSTANT)
     qreal fontDpiCorrection() const;
 
-    /**
-     * @brief Check if the OS accessibility settings prefer reduced motion
-     *
-     * Encapsulates platform-specific reduced motion detection:
-     * - On Windows: Reads "Show animations" from SystemParametersInfo
-     * - On macOS: Reads "Reduce motion" from NSWorkspace accessibility
-     * - On Linux: Reads GSettings enable-animations (GNOME) or
-     *   AnimationDurationFactor (KDE)
-     *
-     * @return true if the user has disabled or reduced OS animations
-     */
-    Q_PROPERTY(bool prefersReducedMotion READ prefersReducedMotion CONSTANT)
-    bool prefersReducedMotion() const;
-
-    /**
-     * @brief Whether an assistive technology is attached to this process
-     *
-     * True once an accessibility client -- a screen reader, a switch access
-     * device, a magnifier -- has connected. Qt reports this uniformly across
-     * platforms: AT-SPI on Linux, UI Automation on Windows, NSAccessibility
-     * on macOS. It can turn on partway through a session, when the user
-     * starts one, so this is a notifying property rather than a constant.
-     */
-    Q_PROPERTY(bool assistiveTechnologyActive
-               READ assistiveTechnologyActive
-               NOTIFY assistiveTechnologyActiveChanged)
-    bool assistiveTechnologyActive() const;
-
-signals:
-    void assistiveTechnologyActiveChanged();
-
+#if defined(Q_OS_LINUX) && !defined(CLI_ONLY_BUILD)
 private:
-    // Registers with QAccessible on first read of the property above, so a
-    // build that never asks does not pay for the observer.
-    void ensureAccessibilityObserver() const;
+    bool _reduceMotion = false;
+#endif
 };
 
 #endif // PLATFORMHELPER_H

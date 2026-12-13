@@ -12,6 +12,8 @@
   <string>AppIcon</string>
   <key>CFBundleIconName</key>
   <string>AppIcon</string>
+  <key>NSDockTilePlugIn</key>
+  <string>ZFlash.docktileplugin</string>
   <key>CFBundleIdentifier</key>
   <string>@MACOSX_BUNDLE_GUI_IDENTIFIER@</string>
   <key>CFBundleInfoDictionaryVersion</key>

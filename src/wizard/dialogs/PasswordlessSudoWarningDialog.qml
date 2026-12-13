@@ -71,18 +71,11 @@ BaseDialog {
         Layout.fillWidth: true
     }
 
-    RowLayout {
-        id: buttonRow
-        Layout.fillWidth: true
-        spacing: Style.spacingMedium
-        Item { Layout.fillWidth: true }
-
+    ImDialogActions {
         ImButton {
             id: cancelButton
-            objectName: "sudoCancelButton"
-            text: qsTr("CANCEL")
+            text: CommonStrings.cancel
             accessibleDescription: qsTr("Cancel and keep sudo requiring a password")
-            activeFocusOnTab: true
             onClicked: {
                 root.userAccepted = false
                 root.close()
@@ -91,10 +84,8 @@ BaseDialog {
 
         ImButtonRed {
             id: enableButton
-            objectName: "sudoEnableButton"
-            text: qsTr("ENABLE")
+            text: qsTr("Enable")
             accessibleDescription: qsTr("Enable passwordless sudo for this user account")
-            activeFocusOnTab: true
             onClicked: {
                 root.userAccepted = true
                 root.close()

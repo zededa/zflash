@@ -122,6 +122,7 @@ Item {
 
     // Secondary button
     readonly property color buttonBackgroundColor: surface
+    readonly property color buttonBorderColor: dark ? tint(surface, text, 0.18) : inputBorder
     readonly property color buttonForegroundColor: text
     readonly property color buttonFocusedBackgroundColor: surface2
     readonly property color buttonHoveredBackgroundColor: surface2
@@ -237,7 +238,9 @@ Item {
 
     // === SIZES (scaled by text scale factor) ===
     readonly property int buttonHeightStandard: scaled(40)
-    readonly property int buttonWidthMinimum: scaled(90)
+    readonly property int actionButtonHeight: scaled(44)
+    readonly property int buttonWidthMinimum: scaled(82)
+    readonly property int wizardButtonWidthMinimum: scaled(120)
     readonly property int buttonWidthSkip: scaled(150)
 
     // Wide enough that a resized window gives the form room rather than margins,

@@ -46,6 +46,21 @@ WizardStepBase {
 
     // Content
     content: [
+    Loader {
+        id: celebration
+        anchors.fill: parent
+        anchors.margins: -root.pageMargin
+        anchors.bottomMargin: 0
+        active: false
+        enabled: false
+        clip: true
+        opacity: Math.max(0, 1 - resultScroll.contentY / Style.scaled(40))
+        Accessible.ignored: true
+        sourceComponent: CompletionConfetti {
+            originY: root.pageMargin + resultColumn.y + successMark.y + successMark.height / 2
+            onFinished: celebration.active = false
+        }
+    },
     Flickable {
         id: resultScroll
         anchors.fill: parent
@@ -63,6 +78,7 @@ WizardStepBase {
             spacing: Style.spacingSmallPlus
 
             ImIcon {
+                id: successMark
                 name: "check-circle"
                 size: Style.scaled(68)
                 strokeWidth: 1.5
@@ -72,7 +88,8 @@ WizardStepBase {
 
             Text {
                 id: choicesHeading
-                text: wizardContainer.saveToFile ? qsTr("Image saved")
+                text: wizardContainer.saveToFile
+                      ? (imageWriter.writeVerified ? qsTr("Image saved and verified") : qsTr("Image saved"))
                       : imageWriter.writeVerified ? qsTr("Installer ready") : qsTr("Write complete")
                 font.pixelSize: Style.scaled(30)
                 font.letterSpacing: -0.8
@@ -92,11 +109,18 @@ WizardStepBase {
 
             Text {
                 id: ejectInstruction
-                text: wizardContainer.saveToFile ? qsTr("Saved as %1").arg(wizardContainer.saveFilePath)
-                      : imageWriter.driveEjected ? qsTr("Drive ejected. You can remove it safely.")
-                      : Qt.platform.os === "osx" ? qsTr("Eject the drive in Finder before removing it.")
-                      : qsTr("Eject the drive before removing it from your computer.")
-                font.pointSize: Style.fontSizeDescription
+                visible: !wizardContainer.saveToFile
+                text: {
+                    if (imageWriter.driveEjected)
+                        return imageWriter.writeVerified ? qsTr("Write verified. You can safely remove the drive.")
+                                                         : qsTr("Drive ejected. You can remove it safely.")
+                    if (Qt.platform.os === "osx")
+                        return imageWriter.writeVerified ? qsTr("Write verified. Eject the drive in Finder before removing it.")
+                                                         : qsTr("Eject the drive in Finder before removing it.")
+                    return imageWriter.writeVerified ? qsTr("Write verified. Eject the drive before removing it.")
+                                                     : qsTr("Eject the drive before removing it.")
+                }
+                font.pointSize: Style.fontSizeSm
                 font.family: Style.fontFamily
                 color: Style.text
                 Layout.fillWidth: true
@@ -112,58 +136,78 @@ WizardStepBase {
 
             ImBanner {
                 Layout.fillWidth: true
-                kind: imageWriter.writeVerified ? "ok" : "warn"
-                text: imageWriter.writeVerified ? qsTr("Write verified") : qsTr("Verification skipped. The written image has not been checked.")
+                visible: !imageWriter.writeVerified
+                kind: "warn"
+                text: qsTr("Verification skipped. The written image has not been checked.")
                 Accessible.role: Accessible.StatusBar
                 Accessible.name: text
             }
 
-            ImCard {
+            Rectangle {
+                Layout.topMargin: Style.spacingMedium
                 Layout.fillWidth: true
-                padding: 0
+                implicitHeight: 1
+                color: Style.inputBorder
+            }
 
-                GridLayout {
-                    id: choicesGrid
-                    Layout.fillWidth: true
-                    Layout.margins: Style.cardPadding
-                    Layout.topMargin: Style.spacingSmallPlus
-                    Layout.bottomMargin: Style.spacingSmallPlus
-                    columns: 2
-                    columnSpacing: Style.formColumnSpacing
-                    rowSpacing: Style.spacingTiny
+            GridLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: Style.spacingSmall
+                Layout.bottomMargin: Style.spacingSmall
+                columns: 2
+                columnSpacing: Style.formColumnSpacing
+                rowSpacing: Style.spacingSmallPlus
 
-                    SummaryLabel {
-                        id: osLabel
-                        text: qsTr("Image")
-                        Layout.preferredWidth: Style.scaled(110)
-                        Accessible.name: text + ": " + osValue.text
-                    }
-                    SummaryValue {
-                        id: osValue
-                        text: wizardContainer.selectedOsName || CommonStrings.noImageSelected
-                    }
-
-                    SummaryLabel {
-                        id: storageLabel
-                        text: wizardContainer.saveToFile ? qsTr("Saved to") : qsTr("Storage")
-                        Accessible.name: text + ": " + storageValue.text
-                    }
-                    SummaryValue {
-                        id: storageValue
-                        text: wizardContainer.saveToFile ? wizardContainer.saveFilePath
-                                                         : [wizardContainer.selectedStorageName, wizardContainer.selectedStorageDetail].filter(Boolean).join(" · ")
-                    }
-
-                    SummaryLabel {
-                        id: configLabel
-                        text: qsTr("Configuration")
-                        Accessible.name: text + ": " + configValue.text
-                    }
-                    SummaryValue {
-                        id: configValue
-                        text: wizardContainer.eveConfigSummary()
-                    }
+                SummaryLabel {
+                    id: osLabel
+                    text: qsTr("Image")
+                    Layout.preferredWidth: Style.scaled(124)
+                    Accessible.name: text + ": " + osValue.text
                 }
+                SummaryValue {
+                    id: osValue
+                    text: wizardContainer.selectedOsName || CommonStrings.noImageSelected
+                }
+
+                SummaryLabel {
+                    id: storageLabel
+                    text: wizardContainer.saveToFile ? qsTr("File") : qsTr("Drive")
+                    Accessible.name: text + ": " + storageValue.text
+                }
+                SummaryValue {
+                    id: storageValue
+                    text: wizardContainer.saveFileInfo?.name
+                          ?? [wizardContainer.selectedStorageName, wizardContainer.selectedStorageDetail].filter(Boolean).join(" · ")
+                }
+
+                SummaryLabel {
+                    id: folderLabel
+                    visible: wizardContainer.saveToFile
+                    text: qsTr("Folder")
+                    Accessible.name: text + ": " + folderValue.text
+                }
+                SummaryValue {
+                    id: folderValue
+                    visible: wizardContainer.saveToFile
+                    text: wizardContainer.saveFileInfo?.folder ?? ""
+                }
+
+                SummaryLabel {
+                    id: configLabel
+                    text: qsTr("Configuration")
+                    Accessible.name: text + ": " + configValue.text
+                }
+                SummaryValue {
+                    id: configValue
+                    text: wizardContainer.eveConfigSummary()
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.bottomMargin: Style.spacingSmall
+                implicitHeight: 1
+                color: Style.inputBorder
             }
 
             // Next step for the person holding the drive
@@ -176,7 +220,7 @@ WizardStepBase {
                         ? qsTr("Use the file for network (PXE) installation. It already contains your configuration.")
                       : wizardContainer.eveIsIsoImage
                         ? qsTr("Use the file for network (PXE) installation, or write it to a drive later: choose \"Local file\" on the first page.")
-                        : qsTr("To write it to a drive later, choose \"Local file\" on the first page. It already contains your configuration.")
+                        : qsTr("To flash this image later, choose “Local file” in ZFlash.")
                 font.pointSize: Style.fontSizeDescription
                 font.family: Style.fontFamily
                 color: Style.muted
@@ -193,15 +237,7 @@ WizardStepBase {
             text: imageWriter.isEmbeddedMode() ? qsTr("Reboot") : CommonStrings.finish
             accessibleDescription: imageWriter.isEmbeddedMode() ? qsTr("Reboot the system to apply changes") : qsTr("Close ZFlash and exit the application")
             enabled: true
-            activeFocusOnTab: true
-            Layout.minimumWidth: Style.buttonWidthMinimum
-            Layout.preferredHeight: Style.scaled(44)
-            leftPadding: Style.spacingLarge
-            rightPadding: Style.spacingLarge
-            topInset: 0
-            bottomInset: 0
-            font.capitalization: Font.MixedCase
-            font.weight: Style.fontWeightSemiBold
+            Layout.minimumWidth: Style.wizardButtonWidthMinimum
             onClicked: {
                 if (ImageWriterSingleton.isEmbeddedMode()) {
                     ImageWriterSingleton.reboot()
@@ -220,15 +256,7 @@ WizardStepBase {
             text: qsTr("Flash another drive")
             accessibleDescription: qsTr("Return to storage selection to write the same image to another storage device")
             enabled: true
-            activeFocusOnTab: true
-            Layout.minimumWidth: Style.buttonWidthMinimum
-            Layout.preferredHeight: Style.scaled(44)
-            leftPadding: Style.spacingLarge
-            rightPadding: Style.spacingLarge
-            topInset: 0
-            bottomInset: 0
-            font.capitalization: Font.MixedCase
-            font.weight: Style.fontWeightSemiBold
+            Layout.minimumWidth: Style.wizardButtonWidthMinimum
             onClicked: {
                 // Return to storage selection to write the same image to another SD card
                 // This preserves device, OS, and customization settings
@@ -238,9 +266,13 @@ WizardStepBase {
     ]
     
     Component.onCompleted: {
+        // Only a new, successful result gets a burst. Leaving Done destroys it.
+        celebration.active = imageWriter.writeState === ImageWriter.Succeeded
+                             && !PlatformHelper.prefersReducedMotion()
+
         // Register the result and the summary as focus groups
         registerFocusGroup("choices", function() {
-            return [choicesHeading, ejectInstruction, osLabel, storageLabel, configLabel]
+            return [choicesHeading, ejectInstruction, osLabel, storageLabel, folderLabel, configLabel].filter(item => item.visible)
         }, 0)
 
         // Register custom buttons as the last focus group

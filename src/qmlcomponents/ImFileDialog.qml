@@ -638,7 +638,6 @@ BaseDialog {
                         visible: dialog._canGoUp()
                         height: visible ? implicitHeight : 0
                         text: "↑ " + qsTr("Go up a folder")
-                        activeFocusOnTab: true
                         onClicked: dialog._goUp()
                         
                         // Rebuild focus order when visibility changes
@@ -788,26 +787,20 @@ BaseDialog {
     }
 
     // Buttons
-    RowLayout {
-        Layout.fillWidth: true
-        Layout.topMargin: 6
-        spacing: Style.spacingMedium
-        Item { Layout.fillWidth: true }
+    ImDialogActions {
         ImButton {
             id: cancelButton
             objectName: "fileDialogCancelButton"
             text: CommonStrings.cancel
-            activeFocusOnTab: true
             onClicked: { dialog.close(); dialog.rejected() }
         }
-        ImButton {
+        ImButtonRed {
             id: openButton
             objectName: "fileDialogOpenButton"
             text: dialog.isSaveDialog ? qsTr("Save") : qsTr("Open")
             enabled: dialog.isSaveDialog
                 ? String(dialog._currentFilename).trim().length > 0
                 : (String(dialog.selectedFile).length > 0 || String(dialog._pathFieldFile).length > 0)
-            activeFocusOnTab: true
             onClicked: {
                 if (dialog.isSaveDialog) {
                     dialog.selectedFile = dialog._toFileUrl(dialog._buildFilePath())

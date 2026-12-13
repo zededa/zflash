@@ -738,6 +738,7 @@ if(NOT BUILD_CLI_ONLY)
         qmlcomponents/ImModalScrim.qml
         qmlcomponents/ImButton.qml
         qmlcomponents/ImButtonRed.qml
+        qmlcomponents/ImDialogActions.qml
         qmlcomponents/ImCheckBox.qml
         qmlcomponents/ImComboBox.qml
         qmlcomponents/ImIcon.qml
@@ -773,6 +774,9 @@ if(NOT BUILD_CLI_ONLY)
         wizard/StorageSelectionStep.qml
         wizard/WritingStep.qml
         wizard/DoneStep.qml
+        wizard/components/CompletionConfetti.qml
+        wizard/components/FileReplacementWarning.qml
+        wizard/components/TargetProcessorPicker.qml
         wizard/components/WizardSectionContainer.qml
         wizard/components/WizardFormLabel.qml
         wizard/components/WizardFormGrid.qml

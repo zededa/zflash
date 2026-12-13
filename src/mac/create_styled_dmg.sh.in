@@ -107,6 +107,12 @@ if [ -n "$SIGNING_IDENTITY" ] && [ "$SIGNING_IDENTITY" != "NONE" ] && [ "$SIGNIN
         sign "$framework"
     done < <(find "$DMG_APP_PATH" -name "*.framework" -type d -print0)
 
+    # Nested plug-in bundles (the Dock tile plug-in) before the app that contains them.
+    while IFS= read -r -d '' plugin; do
+        echo "Signing plug-in: $plugin"
+        sign "$plugin"
+    done < <(find "$DMG_APP_PATH/Contents/PlugIns" -maxdepth 1 -name "*.docktileplugin" -type d -print0 2>/dev/null)
+
     echo "Signing main app bundle: $DMG_APP_PATH"
     sign "$DMG_APP_PATH"
     codesign --verify --deep --strict --verbose=2 "$DMG_APP_PATH"

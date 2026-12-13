@@ -148,6 +148,7 @@ public:
      * compressed: save it zstd-compressed (a .raw.zst).
      */
     Q_INVOKABLE void setDstFile(const QString &path, bool compressed = false);
+    Q_INVOKABLE QVariantMap saveFileInfo(const QString &path) const;
     Q_INVOKABLE QString localFilePath(const QUrl &url) const { return url.toLocalFile(); }
     Q_INVOKABLE QUrl localFileUrl(const QString &path) const { return QUrl::fromLocalFile(path); }
     Q_INVOKABLE bool sameImageFile(const QString &source, const QString &output, bool compressed) const;

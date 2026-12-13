@@ -23,6 +23,7 @@
 #include <QTemporaryDir>
 #include <QDebug>
 #include <QElapsedTimer>
+#include <QUrl>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -338,28 +339,19 @@ size_t DownloadExtractThread::_writeData(const char *buf, size_t len)
 void DownloadExtractThread::_onDownloadSuccess()
 {
     _downloadComplete = true;
-    
+    if (!_ethreadStarted) {
+        _onDownloadError(tr("The downloaded image is empty."));
+        return;
+    }
+
     // Signal ring buffer that producer is done
     if (_ringBuffer) {
         _ringBuffer->producerDone();
     }
     
-    // Wait for extraction thread to finish processing all data
+    // Only the extractor knows whether writing and verification succeeded.
+    // It reports the outcome itself, including errors after the last download byte.
     _extractThread->wait();
-
-    // The download half succeeded, but the extraction thread may have aborted
-    // while draining the ring buffer (or the write was cancelled). Emitting
-    // success() unconditionally here would override an already-reported error
-    // and bounce the UI to the "write complete" screen. (#1603)
-    if (_extractFailed || _cancelled) {
-        qDebug() << "Extraction did not complete successfully; suppressing success signal";
-        return;
-    }
-
-    // Extraction thread already called _writeComplete() (image mode) or
-    // performed the eject itself (multi-file mode), so just emit success to
-    // signal thread completion.
-    emit success();
 }
 
 void DownloadExtractThread::_onDownloadError(const QString &msg)
@@ -427,34 +419,18 @@ void DownloadExtractThread::extractImageRun()
     // Note: These options are hints - libarchive ignores unsupported ones
     _configureArchiveOptions(a);
     
-    archive_read_open(a, this, NULL, &DownloadExtractThread::_archive_read, &DownloadExtractThread::_archive_close);
-
     try
     {
+        _checkResult(archive_read_open(a, this, nullptr, &DownloadExtractThread::_archive_read,
+                                      &DownloadExtractThread::_archive_close), a);
         r = archive_read_next_header(a, &entry);
         _checkResult(r, a);
 
-        // Walk past entries that are known to hold nothing, to reach the one
-        // that holds the image.
-        //
-        // An archive built by zipping a folder -- which is how a folder
-        // normally gets zipped, from Finder, Explorer or the command line --
-        // begins with an entry for the folder itself, and a directory entry
-        // has no contents. Reading straight from the first entry therefore
-        // read nothing, and the write finished reporting success having put
-        // not one byte on the card.
-        while (r == ARCHIVE_OK && archive_entry_size_is_set(entry)
-               && archive_entry_size(entry) == 0)
-        {
-            r = archive_read_next_header(a, &entry);
-            _checkResult(r, a);
-        }
-
-        // Nothing in the archive holds anything. Writing an empty card and
-        // calling it a success is the one outcome the user cannot recover
-        // from, because nothing tells them to try again.
-        if (r != ARCHIVE_OK)
-            throw runtime_error(tr("This archive does not contain an image to write.").toStdString());
+        // The raw fallback also accepts arbitrary bytes. Never verify a bad
+        // .zst response against itself and present it as a working installer.
+        if (QUrl::fromEncoded(_url).path().endsWith(QStringLiteral(".zst"), Qt::CaseInsensitive)
+            && archive_filter_code(a, 0) != ARCHIVE_FILTER_ZSTD)
+            throw runtime_error(tr("Expected a Zstandard image. Check the file and try again.").toStdString());
 
         // Log the compression filter(s) being used for diagnostics
         _logCompressionFilters(a);
@@ -608,6 +584,8 @@ void DownloadExtractThread::extractImageRun()
             }
         }
 
+        if (!_cancelled && _bytesDecompressed.load() == 0)
+            throw runtime_error(tr("The image is empty.").toStdString());
         _writeComplete();
     }
     catch (exception &e)
