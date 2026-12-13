@@ -48,6 +48,19 @@ QHash<int, QByteArray> DriveListModel::roleNames() const
     return _rolenames;
 }
 
+// Named roles for rows outside the ListView viewport, including keyboard
+// navigation and filtering. Keep this in sync with the displayed delegate.
+QVariantMap DriveListModel::get(int row) const
+{
+    QVariantMap item;
+    if (row < 0 || row >= rowCount())
+        return item;
+    const QModelIndex idx = index(row);
+    for (auto role = _rolenames.cbegin(); role != _rolenames.cend(); ++role)
+        item.insert(QString::fromLatin1(role.value()), data(idx, role.key()));
+    return item;
+}
+
 QVariant DriveListModel::data(const QModelIndex &index, int role) const
 {
     int row = index.row();
@@ -149,13 +162,16 @@ void DriveListModel::processDriveList(std::vector<Drivelist::DeviceDescriptor> l
         }
 
         QString deviceNamePlusSize = QString::fromStdString(i.uniqueKey());
+        // A reused device path must not inherit a previous drive's selection.
+        const bool isSystemOverride = i.isSystem || i.isVirtual;
+        if (!isRpibootDevice && !isFastbootStorage) {
+            deviceNamePlusSize += isSystemOverride ? QStringLiteral(":system:") : QStringLiteral(":media:");
+            deviceNamePlusSize += QString::fromStdString(i.description);
+        }
         drivesInNewList.insert(deviceNamePlusSize);
 
         if (!_drivelist.contains(deviceNamePlusSize))
         {
-            // Mark virtual disks as system drives to trigger confirmation dialog
-            const bool isSystemOverride = i.isSystem || i.isVirtual;
-
             // Treat NVMe drives like SCSI for icon purposes
             QString busType = QString::fromStdString(i.busType);
             QString devicePath = QString::fromStdString(i.device);

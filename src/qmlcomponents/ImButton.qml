@@ -36,9 +36,9 @@ Button {
                : control.danger && (control.hovered || control.down) ? Style.errBg
                : (control.hovered || control.down) ? Style.buttonHoveredBackgroundColor : Style.buttonBackgroundColor
         radius: (control.imageWriter && control.imageWriter.isEmbeddedMode()) ? Style.buttonBorderRadiusEmbedded : Style.controlBorderRadius
-        border.color: control.activeFocus ? Style.focusOutlineColor
+        border.color: control.visualFocus ? Style.focusOutlineColor
                       : control.danger && control.enabled ? Style.errBorder : Style.popupBorderColor
-        border.width: control.activeFocus ? Style.focusOutlineWidth : 1
+        border.width: control.visualFocus ? Style.focusOutlineWidth : 1
         opacity: control.enabled ? 1.0 : 0.6
         antialiasing: true  // Smooth edges at non-integer scale factors
         clip: true  // Prevent content overflow at non-integer scale factors

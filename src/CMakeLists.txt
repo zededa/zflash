@@ -26,7 +26,7 @@ endif()
 
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Which macOS architectures to build for")
 
-project(eve-imager LANGUAGES CXX C)
+project(ZFlash LANGUAGES CXX C)
 
 find_package(Git QUIET)
 
@@ -482,6 +482,8 @@ if(NOT BUILD_CLI_ONLY)
         qmlcomponents/ImComboBox.qml
         qmlcomponents/ImIcon.qml
         qmlcomponents/ImIconButton.qml
+        qmlcomponents/ImThemePicker.qml
+        qmlcomponents/ImAppIconPicker.qml
         qmlcomponents/ImTabButton.qml
         qmlcomponents/ImCard.qml
         qmlcomponents/ImPill.qml
@@ -538,6 +540,7 @@ if(NOT BUILD_CLI_ONLY)
         URI RpiImager
         VERSION 1.0
         QML_FILES ${IMAGER_QML_FILES}
+        RESOURCES ThemeColors.js
         SOURCES ${IMAGER_QML_CPP_TYPES}
         NO_CACHEGEN
         OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/RpiImager

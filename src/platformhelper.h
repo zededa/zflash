@@ -10,6 +10,7 @@
 #include <QSettings>
 #ifndef CLI_ONLY_BUILD
 #include <QQmlEngine>
+#include <QUrl>
 #endif
 
 /**
@@ -28,6 +29,10 @@ class PlatformHelper : public QObject
 
 public:
     explicit PlatformHelper(QObject *parent = nullptr) : QObject(parent) {}
+
+#ifndef CLI_ONLY_BUILD
+    Q_INVOKABLE void setAppIcon(const QUrl &source) const;
+#endif
     
     /**
      * @brief Check if the system has network connectivity

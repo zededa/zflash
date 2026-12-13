@@ -19,7 +19,17 @@
         <file>fonts/Inter-SemiBold.ttf</file>
         <file>fonts/Inter-Bold.ttf</file>
 
-        <file>icons/rpi-imager.ico</file>
+        <file>icons/app-icon.svg</file>
+        <file>icons/app-icon-dark.svg</file>
+        <file>icons/app-icon-theme-light.svg</file>
+        <file>icons/app-icon-theme-dark.svg</file>
+        <file>icons/app-icon-theme-solarized.svg</file>
+        <file>icons/app-icon-theme-funky.svg</file>
+        <file>icons/app-icon-theme-ocean.svg</file>
+        <file>icons/app-icon-theme-deep-ocean.svg</file>
+        <file>icons/zflash-mark.svg</file>
+        <file>icons/zflash-on-light.svg</file>
+        <file>icons/zflash-on-dark.svg</file>
         <file>icons/ic_chevron_left_40px.svg</file>
         <file>icons/ic_chevron_right_40px.svg</file>
         <file>icons/ic_sd_storage_40px.svg</file>

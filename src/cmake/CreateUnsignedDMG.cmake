@@ -2,7 +2,7 @@
 #
 # Expected -D inputs:
 #   VERSION_VARS_FILE — path to imager_version_vars.cmake
-#   APP_NAME          — display name (e.g. "Raspberry Pi Imager")
+#   APP_NAME          — display name (e.g. "ZFlash")
 #   APP_BUNDLE_PATH   — path to .app bundle
 #   BUILD_DIR         — CMAKE_BINARY_DIR
 
@@ -13,15 +13,12 @@ set(FINAL_DMG_PATH "${BUILD_DIR}/${APP_NAME}-${IMAGER_VERSION_STR}.dmg")
 
 message(STATUS "Creating DMG...")
 execute_process(
-    COMMAND hdiutil create
-        -volname "${APP_NAME}"
-        -srcfolder "${APP_BUNDLE_PATH}"
-        -ov -format UDBZ
-        "${DMG_PATH}"
+    COMMAND /bin/bash "${CMAKE_CURRENT_LIST_DIR}/../mac/package_dmg.sh"
+        "${APP_BUNDLE_PATH}" "${DMG_PATH}"
     RESULT_VARIABLE result
 )
 if(NOT result EQUAL 0)
-    message(FATAL_ERROR "hdiutil create failed with exit code ${result}")
+    message(FATAL_ERROR "ZFlash DMG packaging failed with exit code ${result}")
 endif()
 
 message(STATUS "Creating versioned DMG at ${FINAL_DMG_PATH}...")

@@ -6,6 +6,40 @@
 #include "platformhelper.h"
 #include "platformquirks.h"
 
+#ifndef CLI_ONLY_BUILD
+#include <QGuiApplication>
+#include <QIcon>
+
+#ifdef Q_OS_MACOS
+#include <QPainter>
+#endif
+
+void PlatformHelper::setAppIcon(const QUrl &source) const
+{
+    if (source.isEmpty()) {
+        // Returning to Default lets macOS choose the bundled appearance again.
+        if (!QGuiApplication::windowIcon().isNull())
+            QGuiApplication::setWindowIcon(QIcon());
+        return;
+    }
+    if (source.scheme() != QStringLiteral("qrc"))
+        return;
+
+    const QIcon icon(QStringLiteral(":") + source.path());
+#ifdef Q_OS_MACOS
+    // Match the inset of our .icns artwork when Qt supplies a custom Dock tile.
+    QPixmap tile(1024, 1024);
+    tile.fill(Qt::transparent);
+    QPainter painter(&tile);
+    icon.paint(&painter, QRect(100, 100, 824, 824));
+    painter.end();
+    QGuiApplication::setWindowIcon(QIcon(tile));
+#else
+    QGuiApplication::setWindowIcon(icon);
+#endif
+}
+#endif
+
 bool PlatformHelper::hasNetworkConnectivity() const
 {
     return PlatformQuirks::hasNetworkConnectivity();

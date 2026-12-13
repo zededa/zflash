@@ -178,7 +178,7 @@ Item {
                 y: sw.topPadding + (sw.availableHeight - height) / 2
                 radius: height / 2
                 color: sw.checked ? Style.formControlActiveColor : Style.formControlBorderColor
-                border.width: sw.activeFocus ? 2 : 0
+                border.width: sw.visualFocus ? 2 : 0
                 border.color: Style.accentStrong
                 Behavior on color { ColorAnimation { duration: 120 } }
 
@@ -188,7 +188,7 @@ Item {
                     radius: width / 2
                     y: 3
                     x: sw.checked ? parent.width - width - 3 : 3
-                    color: "#ffffff"
+                    color: "white"
                     Behavior on x { NumberAnimation { duration: 120 } }
                 }
             }
@@ -220,8 +220,8 @@ Item {
                     x: sw.leftPadding
                     y: sw.height / 2 - height / 2
                     radius: 0  // Square track
-                    color: sw.checked ? Style.formControlActiveColor : "#bdbebf"
-                    border.color: sw.checked ? Style.formControlActiveColor : "#bdbebf"
+                    color: sw.checked ? Style.formControlActiveColor : Style.formControlBorderColor
+                    border.color: sw.checked ? Style.formControlActiveColor : Style.formControlBorderColor
                     
                     Rectangle {
                         x: sw.checked ? parent.width - width - 2 : 2
@@ -230,7 +230,7 @@ Item {
                         height: 20
                         radius: 0  // Square thumb
                         color: Style.mainBackgroundColor
-                        border.color: sw.checked ? Style.formControlActiveColor : "#bdbebf"
+                        border.color: sw.checked ? Style.formControlActiveColor : Style.formControlBorderColor
                         
                         Behavior on x {
                             NumberAnimation { duration: 100 }

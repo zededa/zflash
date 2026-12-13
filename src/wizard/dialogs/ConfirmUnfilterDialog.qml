@@ -15,6 +15,7 @@ BaseDialog {
     required property Item overlayParent
     parent: overlayParent
     anchors.centerIn: parent
+    width: Math.min(maxDialogWidth, Style.scaled(450))
 
     signal confirmed()
     signal cancelled()
@@ -40,15 +41,23 @@ BaseDialog {
         }, 1)
     }
 
-    // Dialog content
+    Text {
+        text: qsTr("Show system drives?")
+        font.family: Style.fontFamily
+        font.pointSize: Math.round(20 * Style.fontScale)
+        font.weight: Style.fontWeightSemiBold
+        color: Style.text
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
+        Accessible.role: Accessible.Heading
+    }
+
     Text {
         id: warningText
         textFormat: Text.StyledText
-        text: qsTr("By disabling system drive filtering, <b>system drives will be shown</b> in the list.")
-              + "<br><br>"
-              + root.systemDriveText
+        text: root.systemDriveText
               + "<br><br>" + root.riskText + "<br><br>" + root.proceedText
-        font.pointSize: Style.fontSizeDescription
+        font.pointSize: Style.fontSizeSm
         font.family: Style.fontFamily
         color: Style.textDescriptionColor
         wrapMode: Text.WordWrap
@@ -65,12 +74,19 @@ BaseDialog {
         Layout.fillWidth: true
         // Ensure minimum width accommodates buttons
         Layout.minimumWidth: keepFilterButton.implicitWidth + showSystemButton.implicitWidth + Style.spacingMedium * 2
-        spacing: Style.spacingMedium
+        spacing: Style.spacingSmall
         Item { Layout.fillWidth: true }
 
-        ImButtonRed {
+        ImButton {
             id: keepFilterButton
-            text: qsTr("KEEP FILTER ON")
+            text: qsTr("Keep hidden")
+            topInset: 0
+            bottomInset: 0
+            font.capitalization: Font.MixedCase
+            font.weight: Style.fontWeightSemiBold
+            leftPadding: Style.spacingMedium
+            rightPadding: Style.spacingMedium
+            Layout.preferredHeight: Style.scaled(44)
             accessibleDescription: qsTr("Keep system drives hidden to prevent accidental damage to your operating system")
             activeFocusOnTab: true
             // Allow button to grow to fit text for this important warning dialog
@@ -81,9 +97,17 @@ BaseDialog {
             }
         }
 
-        ImButton {
+        ImButtonRed {
             id: showSystemButton
-            text: qsTr("SHOW SYSTEM DRIVES")
+            text: qsTr("Show system drives")
+            destructive: true
+            topInset: 0
+            bottomInset: 0
+            font.capitalization: Font.MixedCase
+            font.weight: Style.fontWeightSemiBold
+            leftPadding: Style.spacingMedium
+            rightPadding: Style.spacingMedium
+            Layout.preferredHeight: Style.scaled(44)
             accessibleDescription: qsTr("Remove the safety filter and display system drives in the storage device list")
             activeFocusOnTab: true
             // Allow button to grow to fit text for this important warning dialog

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>ZFlash · Classic · Funky</title>
+  <defs>
+    <radialGradient id="tile" cx="0.85" cy="0.13" r="1.02">
+      <stop offset="0" stop-color="#272320"/>
+      <stop offset="1" stop-color="#1c1917"/>
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#tile)"/>
+  <path d="M64 32H72L68 56H88L56 104L60 80H40Z" fill="#e0bd6c"/>
+</svg>

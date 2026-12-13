@@ -233,7 +233,7 @@ void applyQuirks() {
     HANDLE hMutex = CreateMutexW(nullptr, TRUE, L"Global\\RaspberryPiImagerMutex");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         // Another instance running
-        MessageBoxW(nullptr, L"EVE Imager is already running.", L"EVE Imager", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(nullptr, L"ZFlash is already running.", L"ZFlash", MB_OK | MB_ICONINFORMATION);
         exit(0);
     }
 }

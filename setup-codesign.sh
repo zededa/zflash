@@ -1,7 +1,7 @@
 #!/bin/bash
 # setup-codesign.sh
 # One-time setup: creates a local self-signed code-signing certificate in your
-# login keychain so the EVE Imager app can be signed permanently without an
+# login keychain so the ZFlash app can be signed permanently without an
 # Apple Developer account.
 #
 # Run once per machine. The certificate is valid for 10 years.

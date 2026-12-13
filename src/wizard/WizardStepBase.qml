@@ -38,6 +38,10 @@ FocusScope {
         return "";
     }
     
+    readonly property bool compact: width < Style.scaled(720) || height < Style.scaled(630)
+    readonly property int pageMargin: compact ? Style.stepContentMargins : Style.scaled(36)
+    property bool showVerificationHint: false
+    property bool showForwardArrow: false
     property string title: ""
     property string subtitle: ""
     property bool showBackButton: true
@@ -84,15 +88,13 @@ FocusScope {
     // Main layout
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: Style.stepContentMargins
-        anchors.rightMargin: Style.stepContentMargins
-        anchors.topMargin: Style.stepContentMargins
-        anchors.bottomMargin: Style.spacingSmall
-        spacing: Style.stepContentSpacing
+        anchors.leftMargin: root.pageMargin
+        anchors.rightMargin: root.pageMargin
+        anchors.topMargin: root.pageMargin
+        anchors.bottomMargin: compact ? Style.spacingSmallPlus : Style.scaled(19)
+        spacing: root.compact ? Style.spacingSmallPlus : Style.scaled(19)
         
-        // Header section: the title, at its right whatever the step puts into
-        // headerAccessory (the Configuration step's Simple / Advanced switch),
-        // and the subtitle below over the full width
+        // Keep any step-specific actions beside the title and the subtitle below.
         ColumnLayout {
             Layout.fillWidth: true
             spacing: Style.spacingSmall
@@ -105,10 +107,10 @@ FocusScope {
                 MarqueeText {
                     id: titleText
                     text: root.title
-                    font.pointSize: Style.fontSizeTitle
+                    font.pixelSize: root.compact ? Style.scaled(26) : Style.scaled(30)
                     font.family: Style.fontFamilyBold
                     font.weight: Style.fontWeightSemiBold
-                    font.letterSpacing: -0.3
+                    font.letterSpacing: -1.0
                     color: Style.formLabelColor
                     Layout.fillWidth: true
                     visible: root.title && root.title.length > 0
@@ -154,8 +156,8 @@ FocusScope {
         // Hairline above the buttons, edge to edge
         Rectangle {
             Layout.fillWidth: true
-            Layout.leftMargin: -Style.stepContentMargins
-            Layout.rightMargin: -Style.stepContentMargins
+            Layout.leftMargin: -root.pageMargin
+            Layout.rightMargin: -root.pageMargin
             Layout.topMargin: -Style.spacingXSmall
             implicitHeight: 1
             color: Style.border
@@ -180,6 +182,18 @@ FocusScope {
                 Layout.maximumWidth: parent.width * 0.4  // Don't let it take up too much space
             }
             
+            RowLayout {
+                visible: root.showVerificationHint && !networkInfoLabel.visible && root.width > Style.scaled(475)
+                spacing: Style.spacingTiny
+                ImIcon { name: "shield"; color: Style.accentText; size: Style.scaled(17) }
+                Text {
+                    text: qsTr("Verification enabled")
+                    color: Style.muted
+                    font.family: Style.fontFamily
+                    font.pixelSize: Style.scaled(13)
+                }
+            }
+
             // Custom button container - a nested RowLayout for steps that need custom button layouts
             RowLayout {
                 id: customButtonArea
@@ -204,13 +218,32 @@ FocusScope {
                 KeyNavigation.backtab: nextButton
             }
             
-            Item {
-                Layout.fillWidth: true
-                visible: customButtonArea.children.length === 0
-            }
-            
             ImButton {
                 id: backButton
+                leftPadding: 0
+                rightPadding: Style.spacingTiny
+                font.capitalization: Font.MixedCase
+                background: Rectangle {
+                    radius: Style.controlBorderRadius
+                    color: backButton.hovered ? Style.surface : "transparent"
+                    border.width: backButton.visualFocus ? Style.focusOutlineWidth : 0
+                    border.color: Style.focusOutlineColor
+                }
+                contentItem: Row {
+                    spacing: Style.spacingTiny
+                    ImIcon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "arrow-left"
+                        size: Style.scaled(18)
+                        color: Style.muted
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: backButton.text
+                        font: backButton.font
+                        color: Style.muted
+                    }
+                }
                 text: root.backButtonText
                 visible: customButtonArea.children.length === 0 && root.showBackButton
                 enabled: root.backButtonEnabled
@@ -224,16 +257,45 @@ FocusScope {
                 KeyNavigation.backtab: nextButton
             }
             
+            Item {
+                Layout.fillWidth: true
+                visible: customButtonArea.children.length === 0
+            }
+
             ImButtonRed {
                 id: nextButton
+                topInset: 0
+                bottomInset: 0
+                leftPadding: Style.spacingLarge
+                rightPadding: Style.spacingLarge
+                font.capitalization: Font.MixedCase
+                font.weight: Style.fontWeightSemiBold
+                contentItem: RowLayout {
+                    spacing: Style.spacingSmallPlus
+                    Text {
+                        text: nextButton.text
+                        font: nextButton.font
+                        color: !nextButton.enabled ? Style.disabledText
+                             : nextButton.danger ? Style.err : Style.button2ForegroundColor
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                    }
+                    ImIcon {
+                        visible: root.showForwardArrow
+                        name: "arrow-right"
+                        size: Style.scaled(18)
+                        color: nextButton.enabled ? Style.button2ForegroundColor : Style.disabledText
+                    }
+                }
                 text: root.nextButtonText
                 visible: customButtonArea.children.length === 0 && root.showNextButton
                 enabled: root.nextButtonEnabled
                 danger: root.nextButtonDanger
                 accessibleDescription: root.nextButtonAccessibleDescription
                 Layout.minimumWidth: Style.buttonWidthMinimum
-                Layout.maximumWidth: Style.buttonWidthMinimum * 1.5  // Allow some growth but cap it
-                Layout.preferredHeight: Style.buttonHeightStandard
+                Layout.maximumWidth: Style.scaled(300)
+                Layout.preferredHeight: Style.scaled(44)
                 onClicked: root.nextClicked()
                 // After next, Tab goes to back; Shift+Tab goes to skip
                 KeyNavigation.tab: backButton

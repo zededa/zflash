@@ -1,6 +1,6 @@
 name: Build release binaries
 
-# Builds EVE Imager for Linux (x86_64 + arm64 AppImage), macOS (universal DMG),
+# Builds ZFlash for Linux (x86_64 + arm64 AppImage), macOS (universal DMG),
 # and Windows (x64 installer), and attaches the artifacts to the GitHub release.
 #
 # Triggers:
@@ -127,8 +127,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          APPIMAGE=$(ls -1 EVE_Imager-*-desktop-${{ matrix.arch }}.AppImage | head -1)
-          OUT="dist/EVE-Imager-${{ steps.meta.outputs.label }}-linux-${{ matrix.arch }}.AppImage"
+          APPIMAGE=$(ls -1 ZFlash-*-desktop-${{ matrix.arch }}.AppImage | head -1)
+          OUT="dist/ZFlash-${{ steps.meta.outputs.label }}-linux-${{ matrix.arch }}.AppImage"
           cp "$APPIMAGE" "$OUT"
           echo "Produced $OUT"
           ls -la dist
@@ -136,7 +136,7 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: eve-imager-linux-${{ matrix.arch }}
+          name: zflash-linux-${{ matrix.arch }}
           path: dist/*
 
       - name: Upload to release
@@ -145,7 +145,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "${{ steps.meta.outputs.tag }}" dist/EVE-Imager-*-linux-${{ matrix.arch }}.AppImage --clobber
+          gh release upload "${{ steps.meta.outputs.tag }}" dist/ZFlash-*-linux-${{ matrix.arch }}.AppImage --clobber
 
   macos:
     name: macOS universal
@@ -180,6 +180,12 @@ jobs:
           modules: qtimageformats qtshadertools
           cache: true
 
+      - name: Install headless DMG packager
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zflash-dmg"
+          "$RUNNER_TEMP/zflash-dmg/bin/python" -m pip install dmgbuild==1.6.7
+
       - name: Build app + DMG
         shell: bash
         run: |
@@ -188,21 +194,21 @@ jobs:
             -DQt6_ROOT="$QT_ROOT_DIR" \
             -DIMAGER_VERSION_OVERRIDE="${{ steps.meta.outputs.version }}"
           cmake --build build --parallel
-          cmake --build build --target dmg
+          PATH="$RUNNER_TEMP/zflash-dmg/bin:$PATH" cmake --build build --target dmg
 
       - name: Collect artifact
         shell: bash
         run: |
           mkdir -p dist
-          DMG=$(ls -1 build/EVE-Imager-*.dmg | head -1)
-          OUT="dist/EVE-Imager-${{ steps.meta.outputs.label }}-macOS-universal.dmg"
+          DMG=$(ls -1 build/ZFlash-*.dmg | head -1)
+          OUT="dist/ZFlash-${{ steps.meta.outputs.label }}-macOS-universal.dmg"
           cp "$DMG" "$OUT"
           ls -la dist
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: eve-imager-macos-universal
+          name: zflash-macos-universal
           path: dist/*
 
       - name: Upload to release
@@ -211,7 +217,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "${{ steps.meta.outputs.tag }}" dist/EVE-Imager-*-macOS-universal.dmg --clobber
+          gh release upload "${{ steps.meta.outputs.tag }}" dist/ZFlash-*-macOS-universal.dmg --clobber
 
   windows:
     name: Windows x64
@@ -281,15 +287,15 @@ jobs:
       - name: Collect artifact
         run: |
           mkdir -p dist
-          SETUP=$(ls -1 build/installer/imager-*.exe | head -1)
-          OUT="dist/EVE-Imager-${{ steps.meta.outputs.label }}-windows-x64-setup.exe"
+          SETUP=$(ls -1 build/installer/ZFlash-*.exe | head -1)
+          OUT="dist/ZFlash-${{ steps.meta.outputs.label }}-windows-x64-setup.exe"
           cp "$SETUP" "$OUT"
           ls -la dist
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: eve-imager-windows-x64
+          name: zflash-windows-x64
           path: dist/*
 
       - name: Upload to release
@@ -297,4 +303,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "${{ steps.meta.outputs.tag }}" dist/EVE-Imager-*-windows-x64-setup.exe --clobber
+          gh release upload "${{ steps.meta.outputs.tag }}" dist/ZFlash-*-windows-x64-setup.exe --clobber

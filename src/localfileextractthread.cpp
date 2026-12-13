@@ -51,9 +51,8 @@ LocalFileExtractThread::~LocalFileExtractThread()
 
 void LocalFileExtractThread::_cancelExtract()
 {
+    // Only the worker may close the QFile. A read may still be in progress.
     _cancelled = true;
-    if (_inputfile.isOpen())
-        _inputfile.close();
 }
 
 void LocalFileExtractThread::run()

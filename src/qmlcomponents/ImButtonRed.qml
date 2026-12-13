@@ -20,6 +20,8 @@ Button {
     // "danger" turns the filled button into an outlined red one, for actions
     // that stop or undo something (e.g. Cancel write)
     property bool danger: false
+    // Solid red is reserved for confirming a destructive choice.
+    property bool destructive: false
     
     // Access imageWriter from parent context
     property var imageWriter: {
@@ -35,13 +37,14 @@ Button {
 
     background: Rectangle {
         color: !control.enabled ? Style.surface2
+               : control.destructive ? ((control.hovered || control.down) ? "#aa2222" : "#c63131")
                : control.danger ? ((control.hovered || control.down) ? Style.errBg : Style.surface)
                : (control.hovered || control.down) ? Style.button2HoveredBackgroundColor : Style.button2BackgroundColor
         radius: (control.imageWriter && control.imageWriter.isEmbeddedMode()) ? Style.buttonBorderRadiusEmbedded : Style.controlBorderRadius
         // Keyboard focus: a ring in the page colour inside an accent outline
-        border.color: control.danger && control.enabled ? (control.activeFocus ? Style.err : Style.errBorder)
-                    : control.activeFocus ? Style.accentStrong : "transparent"
-        border.width: control.activeFocus ? Style.focusOutlineWidth : (control.danger && control.enabled ? 1 : 0)
+        border.color: control.danger && control.enabled ? (control.visualFocus ? Style.err : Style.errBorder)
+                    : control.visualFocus ? Style.accentStrong : "transparent"
+        border.width: control.visualFocus ? Style.focusOutlineWidth : (control.danger && control.enabled ? 1 : 0)
         antialiasing: true  // Smooth edges at non-integer scale factors
         clip: true  // Prevent content overflow at non-integer scale factors
     }
@@ -53,7 +56,7 @@ Button {
         text: control.text
         font: control.font
         color: !control.enabled ? Style.disabledText
-             : control.danger ? Style.err : Style.button2ForegroundColor
+             : control.destructive ? "white" : control.danger ? Style.err : Style.button2ForegroundColor
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight  // Truncate if layout constrains button below content width

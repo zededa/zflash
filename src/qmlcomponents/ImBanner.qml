@@ -24,21 +24,21 @@ Rectangle {
     property alias textFormat: label.textFormat
     signal linkActivated(string link)
 
-    readonly property color fg: kind === "ok" ? Style.ok
-                              : kind === "warn" ? Style.warn
-                              : kind === "err" ? Style.err
+    readonly property color fg: kind === "ok" ? Style.colors.alertSuccessFg
+                              : kind === "warn" ? Style.text
+                              : kind === "err" ? Style.colors.alertErrorFg
                               : kind === "neutral" ? Style.neutral
-                              : Style.info
-    readonly property color fill: kind === "ok" ? Style.okBg
+                              : Style.colors.alertInfoFg
+    readonly property color fill: kind === "ok" ? Style.colors.alertSuccessBg
                                 : kind === "warn" ? Style.warnBg
-                                : kind === "err" ? Style.errBg
+                                : kind === "err" ? Style.colors.alertErrorBg
                                 : kind === "neutral" ? Style.neutralBg
-                                : Style.infoBg
-    readonly property color line: kind === "ok" ? Style.okBorder
+                                : Style.colors.alertInfoBg
+    readonly property color line: kind === "ok" ? Style.colors.alertSuccessBorder
                                 : kind === "warn" ? Style.warnBorder
-                                : kind === "err" ? Style.errBorder
+                                : kind === "err" ? Style.colors.alertErrorBorder
                                 : kind === "neutral" ? Style.neutralBorder
-                                : Style.infoBorder
+                                : Style.colors.alertInfoBorder
 
     color: fill
     border.color: line
@@ -67,7 +67,7 @@ Rectangle {
         ImIcon {
             visible: !root.busy && root.iconName.length > 0
             name: root.iconName
-            color: root.fg
+            color: root.kind === "warn" ? Style.warn : root.fg
             size: Style.scaled(18)
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: Style.scaled(1)

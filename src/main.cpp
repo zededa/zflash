@@ -23,7 +23,6 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
-#include <QIcon>
 #include "imagewriter.h"
 #include "networkaccessmanagerfactory.h"
 #include "nativefiledialog.h"
@@ -139,10 +138,10 @@ int main(int argc, char *argv[])
             g_logFile = fopen(logPath, "a");
             if (g_logFile) {
 #ifdef Q_OS_UNIX
-                fprintf(g_logFile, "\n=== EVE Imager started (PID %d, EUID %d) ===\n",
+                fprintf(g_logFile, "\n=== ZFlash started (PID %d, EUID %d) ===\n",
                         getpid(), geteuid());
 #else
-                fprintf(g_logFile, "\n=== EVE Imager started ===\n");
+                fprintf(g_logFile, "\n=== ZFlash started ===\n");
 #endif
                 fflush(g_logFile);
                 qInstallMessageHandler(fileLogHandler);
@@ -225,9 +224,10 @@ int main(int argc, char *argv[])
 
     app.setOrganizationName("Raspberry Pi");
     app.setOrganizationDomain("raspberrypi.com");
+    // Keep the original settings and cache namespace across upgrades.
     app.setApplicationName("Raspberry Pi Imager");
+    app.setApplicationDisplayName("ZFlash");
     app.setApplicationVersion(ImageWriter::staticVersion());
-    app.setWindowIcon(QIcon(":/icons/rpi-imager.ico"));
 
     // Log text scaling factor for debugging (all modes)
     qDebug() << "Text scale factor:" << PlatformQuirks::detectTextScaleFactor();
@@ -328,9 +328,8 @@ int main(int argc, char *argv[])
     int cliRefreshJitter = -1;
 
     QCommandLineParser parser;
-    parser.setApplicationDescription("EVE Imager GUI");
+    parser.setApplicationDescription("ZFlash GUI");
     parser.addHelpOption();
-    parser.addVersionOption();
     parser.addOptions({
         {"cli", "Run in command-line mode (use --cli --help for CLI options)"},
         {"repo", "Custom OS list repository URL or local file", "url-or-file", ""},
@@ -349,7 +348,8 @@ int main(int argc, char *argv[])
     // Accept rpi-imager:// callback URLs as positional argument (used by callback relay on Windows)
     // Note: This is NOT for passing image files - use --cli mode for that
     parser.addPositionalArgument("callback-url", "rpi-imager:// callback URL (internal use)", "[callback-url]");
-    parser.process(app);
+    if (!Cli::processArguments(parser))
+        return 0;
 
 
     const QString repoVal = parser.value("repo");
@@ -568,7 +568,7 @@ int main(int argc, char *argv[])
     if (customQm.isEmpty())
     {
 #ifdef Q_OS_DARWIN
-        // EVE Imager: always use English regardless of macOS system language.
+        // ZFlash: always use English regardless of macOS system language.
         // The app ships no locale-specific translations, so following the system
         // locale only causes Qt's own Dutch/German/etc. strings to appear mixed
         // with the English UI strings.
@@ -663,13 +663,7 @@ int main(int argc, char *argv[])
         return -1;
 
     QObject *qmlwindow = engine.rootObjects().value(0);
-    qmlwindow->connect(&imageWriter, SIGNAL(downloadProgress(QVariant,QVariant)), qmlwindow, SLOT(onDownloadProgress(QVariant,QVariant)));
-    qmlwindow->connect(&imageWriter, SIGNAL(writeProgress(QVariant,QVariant)), qmlwindow, SLOT(onWriteProgress(QVariant,QVariant)));
-    qmlwindow->connect(&imageWriter, SIGNAL(verifyProgress(QVariant,QVariant)), qmlwindow, SLOT(onVerifyProgress(QVariant,QVariant)));
-    qmlwindow->connect(&imageWriter, SIGNAL(preparationStatusUpdate(QVariant)), qmlwindow, SLOT(onPreparationStatusUpdate(QVariant)));
     qmlwindow->connect(&imageWriter, SIGNAL(error(QVariant)), qmlwindow, SLOT(onError(QVariant)));
-    qmlwindow->connect(&imageWriter, SIGNAL(finalizing()), qmlwindow, SLOT(onFinalizing()));
-    qmlwindow->connect(&imageWriter, SIGNAL(cancelled()), qmlwindow, SLOT(onCancelled()));
     // osListPrepared is handled by wizard OSSelection instead of main window
     qmlwindow->connect(&imageWriter, SIGNAL(networkInfo(QVariant)), qmlwindow, SLOT(onNetworkInfo(QVariant)));
     qmlwindow->connect(&imageWriter, SIGNAL(selectedDeviceRemoved()), qmlwindow, SLOT(onSelectedDeviceRemoved()));
@@ -747,7 +741,7 @@ int main(int argc, char *argv[])
     if (hasPermissionIssue)
     {
         // Common message parts to reduce translation effort
-        QString header = QObject::tr("EVE Imager requires elevated privileges to write to storage devices.");
+        QString header = QObject::tr("ZFlash requires elevated privileges to write to storage devices.");
         QString footer = QObject::tr("Without this, you will encounter permission errors when writing images.");
         QString statusAndAction = {};
 

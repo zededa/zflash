@@ -37,11 +37,22 @@ Cli::~Cli()
     delete _app;
 }
 
+// The inherited Qt application name is also the settings namespace. Keep it
+// stable, but print the product name for both GUI and CLI version requests.
+bool Cli::processArguments(QCommandLineParser &parser)
+{
+    parser.addOption({{"v", "version"}, "Display version information."});
+    parser.process(*QCoreApplication::instance());
+    if (!parser.isSet("version"))
+        return true;
+    std::cout << "ZFlash " << QCoreApplication::applicationVersion().toStdString() << std::endl;
+    return false;
+}
+
 int Cli::run()
 {
     QCommandLineParser parser;
     parser.addHelpOption();
-    parser.addVersionOption();
     parser.addOptions({
 #ifndef CLI_ONLY_BUILD
         {"cli", ""},  // Only relevant when running GUI build in CLI mode
@@ -62,7 +73,8 @@ int Cli::run()
 
     parser.addPositionalArgument("src", "Image file/URL");
     parser.addPositionalArgument("dst", "Destination device");
-    parser.process(*_app);
+    if (!processArguments(parser))
+        return 0;
 
     // Check for elevated privileges on platforms that require them (Linux/Windows)
     if (!PlatformQuirks::hasElevatedPrivileges())

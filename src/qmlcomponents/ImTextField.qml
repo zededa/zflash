@@ -29,13 +29,13 @@ T.TextField {
     color: enabled ? Style.text : Style.disabledText
     selectionColor: Style.accent
     selectedTextColor: Style.accentContrast
-    placeholderTextColor: Style.disabledText
+    placeholderTextColor: enabled ? Style.muted : Style.disabledText
 
     background: Rectangle {
-        color: root.enabled ? Style.surface : Style.surface2
+        color: root.enabled ? Style.bg : Style.surface2
         radius: Style.controlBorderRadius
         border.width: root.activeFocus ? 2 : 1
-        border.color: root.activeFocus ? Style.accent : Style.border
+        border.color: root.activeFocus ? Style.accent : Style.inputBorder
     }
 
     // Placeholder, shown while the field is empty

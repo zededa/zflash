@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  * Copyright (C) 2025 ZEDEDA, Inc.
  *
- * EVE OS Imager — main wizard container.
+ * ZFlash — main wizard container.
  * Five sequential steps:
  *   0  EveVersionStep      — choose EVE version / local image
  *   1  StorageSelectionStep — pick target drive
@@ -39,16 +39,17 @@ Item {
     // Current step — starts at 0, driven by nextStep() / previousStep()
     property int currentStep: 0
 
-    // Sidebar label for each step
+    // Completion is the result of the fourth step, not another input.
     readonly property var stepNames: [
-        qsTr("Version"),
-        qsTr("Storage"),
-        qsTr("Configuration"),
-        qsTr("Write"),
-        qsTr("Done")
+        qsTr("Image"), qsTr("Destination"), qsTr("Configuration"),
+        saveToFile ? qsTr("Review & save") : qsTr("Review & flash")
     ]
-    // ImIcon names, same order as stepNames
-    readonly property var stepIcons: ["layers", "drive", "sliders", "download", "check-circle"]
+    readonly property var stepDetails: [
+        useLocalImage ? eveLocalImagePath.split("/").pop() : eveVersion ? "EVE-OS " + eveVersion.replace(/-lts$/i, "") : "",
+        saveToFile ? saveFilePath.split("/").pop() : selectedStorageName,
+        eveConfig.bootstrapConfigPath ? qsTr("Bootstrap config") : eveConfig.controllerUrl || eveConfig.wifiSsid || "",
+        ""
+    ]
 
     // ── Write state (derived from C++ state machine) ─────────────────────
     readonly property bool isWriting: {
@@ -76,7 +77,14 @@ Item {
     // ── Selections (displayed in WritingStep summary) ─────────────────────
     property string selectedOsName: ""        // e.g. "EVE OS 12.5.0 amd64/kvm/generic"
     property string selectedStorageName: ""
-    property string selectedDeviceName: selectedStorageName  // alias for DoneStep
+    property string selectedDeviceId: ""
+    property bool selectedSystemDrive: false
+    property string committedImage: ""
+    property string destinationNotice: ""
+    property bool editInstallation: false
+    readonly property string targetDisks: eveIsIsoImage ? "" : (eveConfig.nukeDisks || "").trim()
+    readonly property bool hasDestination: saveToFile || selectedDeviceId.length > 0
+    property string selectedStorageDetail: ""
     // Set when the image is saved to a file instead of written to a drive
     property string saveFilePath: ""
     readonly property bool saveToFile: saveFilePath.length > 0
@@ -130,7 +138,7 @@ Item {
         root.saveVariant = kind
     }
 
-    // ── Completion snapshot (used by DoneStep — all false for EVE imager) ──
+    // ── Completion snapshot (used by DoneStep — all false for ZFlash) ──
     property var completionSnapshot: ({
         customizationSupported: false,
         hostnameConfigured: false,
@@ -195,9 +203,10 @@ Item {
     ]
     // "simple" | "advanced": how much the Configuration step shows. Saved.
     property string eveConfigMode: "simple"
-    // False until the user edits the controller field: lets the step fill in
-    // the default cluster for a release, and leave a local image as it is.
-    property bool eveControllerTouched: false
+    // -1 follows the image source until the user makes a selection.
+    // Keep the custom draft when switching to a cluster or changing views.
+    property int eveControllerChoice: -1
+    property string eveCustomController: ""
     property bool eveConfigured: false
 
     // What the Configuration step adds to the drive, in one line (Write and Done pages)
@@ -228,7 +237,7 @@ Item {
                 var m = c.proxyMethod || "address"
                 var p = m === "wpad" ? qsTr("Proxy by automatic discovery")
                       : m === "pacUrl" || m === "pacFile" ? qsTr("Proxy by PAC script")
-                      : c.proxyAddress ? qsTr("Proxy %1").arg(c.proxyAddress) : qsTr("Proxy")
+                      : c.proxyAddress && !c.proxyAddress.includes("@") ? qsTr("Proxy %1").arg(c.proxyAddress) : qsTr("Proxy")
                 parts.push(p)
             }
             var n = c.proxyInspects ? (c.proxyCertPaths || []).length : 0
@@ -313,11 +322,9 @@ Item {
 
     Component.onCompleted: {
         if (imageWriter) {
-            // Restore the appearance choice (light / dark / follow system)
             var savedTheme = imageWriter.getStringSetting("theme")
-            if (savedTheme === "light" || savedTheme === "dark" || savedTheme === "system") {
-                Style.themeMode = savedTheme
-            }
+            Style.themeMode = Style.themeIndex(savedTheme) >= 0 ? savedTheme : "system"
+            Style.iconMode = Style.iconFor(imageWriter.getStringSetting("appIcon")).key
             // Restore how much the Configuration step shows
             if (imageWriter.getStringSetting("configMode") === "advanced") {
                 eveConfigMode = "advanced"
@@ -338,7 +345,7 @@ Item {
         if (imageWriter) imageWriter.setSetting("sidebarWidth", width.toString())
     }
 
-    // Sidebar index === step index (1:1 mapping for EVE's flat 5-step flow)
+    // Only the four editable steps have a sidebar entry.
     function getSidebarIndex(wizardStep) { return wizardStep }
     function getWizardStepFromSidebarIndex(sidebarIndex) { return sidebarIndex }
 
@@ -353,57 +360,106 @@ Item {
         }
     }
 
-    function nextStep() {
-        if (root.currentStep >= root.totalSteps - 1) return
+    function clearDestination(message = "") {
+        setSaveVariant("")
+        imageWriter.setDst("")
+        selectedDeviceId = ""
+        selectedSystemDrive = false
+        selectedStorageName = ""
+        selectedStorageDetail = ""
+        saveFilePath = ""
+        saveCompressed = false
+        destinationNotice = message
+        invalidateStepsFrom(stepEveCustomization)
+    }
 
-        var next = root.currentStep + 1
+    function showInstallation() {
+        editInstallation = true
+        jumpToStep(stepEveCustomization)
+    }
 
-        // "Write another" mode: jump directly to Writing after storage re-selection
-        if (writeAnotherMode && root.currentStep === stepStorageSelection) {
-            next = stepWriting
-            writeAnotherMode = false
+    function configIssue() {
+        if (eveControllerChoice === eveKnownControllers.length && !eveConfig.controllerUrl.trim())
+            return { field: "controller.address", message: qsTr("Enter a controller address or choose a cluster.") }
+        return imageWriter.eveConfigIssue(eveConfig)
+    }
+
+    function checkDestination() {
+        var target = saveToFile ? saveFilePath : selectedDeviceId
+        if (hasDestination && imageWriter.destinationMatches(target) &&
+            !(saveToFile && useLocalImage && imageWriter.sameImageFile(eveLocalImagePath, target, saveCompressed)))
+            return true
+        clearDestination(qsTr("Choose a destination again before continuing."))
+        if (currentStep !== stepStorageSelection)
+            jumpToStep(stepStorageSelection)
+        return false
+    }
+
+    // Used for every route to Review and again just before the writer starts.
+    function checkReview() {
+        if (!checkDestination()) return false
+        if (currentStep === stepEveCustomization)
+            return wizardStack.currentItem.checkConfig()
+        if (configIssue().message.length > 0) {
+            jumpToStep(stepEveCustomization)
+            wizardStack.currentItem.checkConfig()
+            return false
         }
+        return true
+    }
 
-        markStepPermissible(next)
-        forgetFinishedWrite(next)
-        root.currentStep = next
-        var comp = getStepComponent(next)
-        if (comp) { wizardStack.clear(); wizardStack.push(comp) }
+    function navigate(step) {
+        if (isWriting || step === currentStep) return
+        if (currentStep === stepDone) {
+            clearDestination()
+            step = Math.min(step, stepStorageSelection)
+        }
+        if (step > currentStep) {
+            if (currentStep === stepEveVersion) {
+                var image = wizardStack.currentItem
+                if (!image.nextButtonEnabled) return
+                image.syncState()
+                var key = JSON.stringify([useLocalImage, useLocalImage ? eveLocalImagePath : eveDownloadUrl,
+                                          eveConfig.hardware, eveImageSize])
+                if (key !== committedImage) {
+                    if (committedImage.length) {
+                        clearDestination(qsTr("The image changed. Choose where to write it."))
+                        step = stepStorageSelection
+                    }
+                    committedImage = key
+                }
+            }
+            if (step === stepWriting && !checkReview()) return
+            if (step === stepEveCustomization && !checkDestination()) return
+        }
+        jumpToStep(step)
+    }
+
+    function nextStep() {
+        var step = writeAnotherMode && currentStep === stepStorageSelection ? stepWriting : currentStep + 1
+        navigate(step)
     }
 
     function previousStep() {
-        if (root.currentStep <= 0) return
-        var prev = root.currentStep - 1
-
-        forgetFinishedWrite(prev)
-        root.currentStep = prev
-        var comp = getStepComponent(prev)
-        if (comp) { wizardStack.clear(); wizardStack.push(comp) }
+        navigate(currentStep - 1)
     }
 
     function jumpToStep(stepIndex) {
-        if (stepIndex < 0 || stepIndex >= root.totalSteps) return
+        if (stepIndex < 0 || stepIndex >= totalSteps) return
+        if (stepIndex === stepEveVersion || stepIndex >= stepEveCustomization)
+            writeAnotherMode = false
+        if (stepIndex <= stepStorageSelection && selectedSystemDrive)
+            clearDestination(qsTr("System drives are hidden. Choose a destination again."))
+        markStepPermissible(stepIndex)
         forgetFinishedWrite(stepIndex)
-        root.currentStep = stepIndex
-        var comp = getStepComponent(stepIndex)
-        if (comp) { wizardStack.clear(); wizardStack.push(comp) }
+        currentStep = stepIndex
+        wizardStack.clear()
+        wizardStack.push(getStepComponent(stepIndex))
     }
 
-    function invalidateVersionDependentSteps() {
-        invalidateStepsFrom(stepStorageSelection)
-        selectedStorageName = ""
-        saveFilePath = ""
-        saveVariant = ""
-        saveCompressed = false
-        eveRawSelection = null
-        eveConfigured = false
-    }
-
-    // Called by DoneStep "Write Another" button — go back to storage selection,
-    // skip customization, and jump straight to writing after drive is picked.
     function resetToWriteStep() {
+        clearDestination()
         writeAnotherMode = true
-        markStepPermissible(stepStorageSelection)
         jumpToStep(stepStorageSelection)
     }
 
@@ -420,131 +476,49 @@ Item {
     }
 
     // ── Main layout ───────────────────────────────────────────────────────
-    // Appearance: "system" follows the OS, "light" and "dark" force a theme.
-    function cycleThemeMode() {
-        var next = Style.themeMode === "system" ? "light" : Style.themeMode === "light" ? "dark" : "system"
-        Style.themeMode = next
-        if (imageWriter) imageWriter.setSetting("theme", next)
-    }
-
-    ColumnLayout {
-        anchors.fill: parent
-        spacing: 0
-
-        // ── Top bar: ZEDEDA wordmark and app-level actions ─────
-        Item {
-            id: topBar
-            Layout.fillWidth: true
-            Layout.preferredHeight: Style.topBarHeight
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: Style.cardPadding
-                anchors.rightMargin: Style.spacingSmallPlus
-                spacing: Style.spacingSmall
-
-                Image {
-                    id: zededaWordmark
-                    // 137x25 artwork; one file per ink colour because the SVG
-                    // loader cannot recolour it
-                    source: Style.dark ? "../icons/zededa-wordmark-on-dark.svg" : "../icons/zededa-wordmark-on-light.svg"
-                    readonly property int logoWidth: Style.scaled(104)
-                    readonly property int logoHeight: Math.round(logoWidth * 25 / 137)
-                    Layout.preferredWidth: logoWidth
-                    Layout.preferredHeight: logoHeight
-                    Layout.alignment: Qt.AlignVCenter
-                    sourceSize: Qt.size(Math.round(logoWidth * Screen.devicePixelRatio), Math.round(logoHeight * Screen.devicePixelRatio))
-                    fillMode: Image.PreserveAspectFit
-                    Accessible.role: Accessible.Graphic
-                    Accessible.name: "ZEDEDA"
-                }
-
-                // The product name is in the window title and at the top of
-                // the sidebar; it is not repeated here
-                Item { Layout.fillWidth: true }
-
-                ImButton {
-                    id: optionsButton
-                    Layout.preferredHeight: Style.scaled(34)
-                    Layout.alignment: Qt.AlignVCenter
-                    implicitWidth: implicitContentWidth + leftPadding + rightPadding
-                    leftPadding: Style.spacingMedium
-                    rightPadding: Style.spacingMedium
-                    text: qsTr("App options")
-                    accessibleDescription: qsTr("Open application settings")
-                    activeFocusOnTab: true
-                    onClicked: {
-                        if (root.optionsPopup) {
-                            if (!root.optionsPopup.wizardContainer) {
-                                root.optionsPopup.wizardContainer = root
-                            }
-                            root.optionsPopup.initialize()
-                            root.optionsPopup.open()
-                        }
-                    }
-                }
-
-                ImIconButton {
-                    id: appearanceButton
-                    Layout.alignment: Qt.AlignVCenter
-                    iconName: Style.themeMode === "light" ? "sun" : Style.themeMode === "dark" ? "moon" : "monitor"
-                    label: Style.themeMode === "light" ? qsTr("Appearance: light")
-                         : Style.themeMode === "dark" ? qsTr("Appearance: dark")
-                         : qsTr("Appearance: follow system")
-                    onClicked: root.cycleThemeMode()
-                }
-            }
-
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: 1
-                color: Style.border
-            }
-        }
-
     RowLayout {
-        Layout.fillWidth: true
-        Layout.fillHeight: true
+        anchors.fill: parent
         spacing: 0
 
         // ── Sidebar ──────────────────────────────────────────────────────
         Rectangle {
             id: sidebar
-            Layout.preferredWidth: root.sidebarWidthValue
+            Layout.preferredWidth: Math.min(root.sidebarWidthValue, Math.max(Style.sidebarMinWidth, root.width - Style.scaled(558)))
             Layout.minimumWidth: Style.sidebarMinWidth
             Layout.maximumWidth: Style.sidebarMaxWidth
             Layout.fillHeight: true
             color: Style.sidebarBackgroundColour
 
             // ── Product heading ──────────────────────────────────────────
-            ColumnLayout {
+            Item {
                 id: sidebarHead
-                anchors.left: parent.left
-                anchors.right: parent.right
                 anchors.top: parent.top
-                anchors.topMargin: Style.cardPadding
+                anchors.left: parent.left
+                anchors.topMargin: Style.spacingExtraLarge
                 anchors.leftMargin: Style.cardPadding + Style.spacingXSmall
-                anchors.rightMargin: Style.spacingSmall
-                spacing: Style.spacingXXSmall
+                width: Math.min(Style.scaled(156), sidebar.width - anchors.leftMargin - Style.spacingSmall)
+                height: Math.round(width * 40 / 146)
+                Accessible.role: Accessible.Heading
+                Accessible.name: "ZFlash by ZEDEDA"
 
-                Text {
-                    text: qsTr("EVE Imager")
-                    font.family: Style.fontFamily
-                    font.pointSize: Style.fontSizeHeading
-                    font.weight: Style.fontWeightSemiBold
-                    color: Style.text
-                    Layout.fillWidth: true
-                    elide: Text.ElideRight
+                Image {
+                    id: brandIcon
+                    width: parent.height
+                    height: width
+                    source: Style.selectedIcon.source
+                    sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio),
+                                        Math.round(height * Screen.devicePixelRatio))
+                    Accessible.ignored: true
                 }
-                Text {
-                    text: qsTr("Write EVE-OS installers to USB")
-                    font.family: Style.fontFamily
-                    font.pointSize: Style.fontSizeDescription
-                    color: Style.muted
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
+                Image {
+                    anchors.left: brandIcon.right
+                    anchors.right: parent.right
+                    height: parent.height
+                    source: Style.productWordmark
+                    sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio),
+                                        Math.round(height * Screen.devicePixelRatio))
+                    fillMode: Image.PreserveAspectFit
+                    Accessible.ignored: true
                 }
             }
 
@@ -555,7 +529,7 @@ Item {
                 anchors.right: parent.right
                 anchors.top: sidebarHead.bottom
                 anchors.bottom: sidebarBottom.top
-                anchors.topMargin: Style.spacingLarge
+                anchors.topMargin: Style.scaled(53)
                 anchors.leftMargin: Style.spacingSmallPlus
                 anchors.rightMargin: Style.spacingXSmall
                 contentWidth: -1
@@ -565,24 +539,7 @@ Item {
                 ColumnLayout {
                     id: sidebarColumn
                     width: parent.width
-                    spacing: Style.spacingXXSmall
-                    anchors.rightMargin: (sidebarScroll.contentHeight > sidebarScroll.height ? Style.scrollBarWidth : 0)
-
-                    // Section label
-                    Text {
-                        text: qsTr("Setup steps")
-                        font.pointSize: Math.round(Style.fontSizeDescription * 0.92)
-                        font.family: Style.fontFamily
-                        font.weight: Style.fontWeightSemiBold
-                        font.capitalization: Font.AllUppercase
-                        font.letterSpacing: 1.1
-                        color: Style.muted
-                        Layout.fillWidth: true
-                        Layout.leftMargin: Style.spacingSmallPlus
-                        Layout.bottomMargin: Style.spacingTiny
-                        Accessible.role: Accessible.Heading
-                        Accessible.name: text
-                    }
+                    spacing: Style.scaled(14)
 
                     // Step list
                     Repeater {
@@ -609,6 +566,15 @@ Item {
                             }
 
                             Rectangle {
+                                visible: stepItem.index > 0
+                                width: 1
+                                x: Style.spacingSmallPlus + Style.scaled(14)
+                                y: -Style.scaled(27)
+                                height: Style.scaled(40)
+                                color: Style.tint(sidebar.color, Style.text, 0.19)
+                            }
+
+                            Rectangle {
                                 id: headerRect
                                 anchors.fill: parent
                                 color: stepItem.isActive ? Style.sidebarActiveBackgroundColor
@@ -626,7 +592,7 @@ Item {
                                     onClicked: {
                                         if (!root.isWriting &&
                                             (root.isStepPermissible(stepItem._targetStep) || root.currentStep > stepItem._targetStep)) {
-                                            root.jumpToStep(stepItem._targetStep)
+                                            root.navigate(stepItem._targetStep)
                                         }
                                     }
                                 }
@@ -637,24 +603,56 @@ Item {
                                     anchors.rightMargin: Style.spacingSmall
                                     spacing: Style.spacingSmallPlus
 
-                                    ImIcon {
-                                        Layout.alignment: Qt.AlignVCenter
-                                        size: Style.scaled(18)
-                                        name: stepItem.isDone ? "check" : root.stepIcons[stepItem.index]
-                                        color: stepItem.isActive ? Style.sidebarTextOnActiveColor
-                                               : stepItem.isDone ? Style.ok : Style.muted
+                                    Rectangle {
+                                        Layout.preferredWidth: Style.scaled(29)
+                                        Layout.preferredHeight: Style.scaled(29)
+                                        radius: width / 2
+                                        color: stepItem.isActive ? Style.accent
+                                             : stepItem.isDone ? Style.accentSoft : sidebar.color
+                                        border.color: Style.tint(sidebar.color, Style.text, 0.2)
+                                        border.width: stepItem.isActive || stepItem.isDone ? 0 : 1
+                                        Text {
+                                            anchors.centerIn: parent
+                                            visible: !stepItem.isDone
+                                            text: stepItem.index + 1
+                                            color: stepItem.isActive ? Style.accentContrast : Style.muted
+                                            font.family: Style.fontFamily
+                                            font.pixelSize: Style.scaled(13)
+                                            font.bold: stepItem.isActive
+                                            Accessible.ignored: true
+                                        }
+                                        ImIcon {
+                                            anchors.centerIn: parent
+                                            visible: stepItem.isDone
+                                            name: "check"
+                                            size: Style.scaled(16)
+                                            strokeWidth: 2.5
+                                            color: Style.accentText
+                                        }
                                     }
-
-                                    MarqueeText {
+                                    ColumnLayout {
                                         Layout.fillWidth: true
-                                        Layout.alignment: Qt.AlignVCenter
-                                        text: stepItem.modelData
-                                        font.pointSize: Style.fontSizeSidebarItem
-                                        font.family: Style.fontFamily
-                                        font.weight: stepItem.isActive ? Style.fontWeightMedium : Font.Normal
-                                        color: stepItem.isActive ? Style.sidebarTextOnActiveColor
-                                               : stepItem.isDone ? Style.sidebarTextOnInactiveColor
-                                               : Style.sidebarTextDisabledColor
+                                        spacing: Style.spacingXXSmall
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: stepItem.modelData
+                                            elide: Text.ElideRight
+                                            font.family: Style.fontFamily
+                                            font.pixelSize: Style.scaled(14)
+                                            font.weight: Style.fontWeightSemiBold
+                                            color: stepItem.isActive ? Style.sidebarTextOnActiveColor
+                                                   : stepItem.isDone ? Style.text : Style.muted
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: root.stepDetails[stepItem.index] || ""
+                                            textFormat: Text.PlainText
+                                            visible: stepItem.isDone && text.length
+                                            font.family: Style.fontFamily
+                                            font.pixelSize: Style.scaled(12)
+                                            color: Style.muted
+                                            elide: Text.ElideRight
+                                        }
                                     }
                                 }
                             }
@@ -663,21 +661,33 @@ Item {
                 } // ColumnLayout
             } // Flickable
 
-            // App version pinned to the bottom of the sidebar
-            Item {
+            RowLayout {
                 id: sidebarBottom
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                height: versionText.implicitHeight + Style.spacingMedium * 2
+                anchors.leftMargin: Style.spacingSmallPlus
+                anchors.rightMargin: Style.cardPadding
+                anchors.bottomMargin: Style.spacingMedium
+                spacing: Style.spacingTiny
+
+                ImIconButton {
+                    id: optionsButton
+                    iconName: "settings"
+                    label: qsTr("Settings")
+                    Layout.preferredWidth: Style.buttonHeightStandard
+                    Layout.preferredHeight: Style.buttonHeightStandard
+                    onClicked: {
+                        if (!root.optionsPopup) return
+                        if (!root.optionsPopup.wizardContainer)
+                            root.optionsPopup.wizardContainer = root
+                        root.optionsPopup.open()
+                    }
+                }
 
                 Text {
-                    id: versionText
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.leftMargin: Style.cardPadding + Style.spacingXSmall
-                    anchors.rightMargin: Style.spacingSmall
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignRight
                     text: root.imageWriter ? root.imageWriter.constantVersion() : ""
                     font.family: Style.fontFamilyMono
                     font.pointSize: Math.round(Style.fontSizeDescription * 0.92)
@@ -700,13 +710,14 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
                 height: parent.height
-                color: dragHandle.isActive ? Style.accent : Style.border
+                color: dragHandle.isActive ? Style.accent : Style.sidebarBorderColour
                 Behavior on color { ColorAnimation { duration: 150 } }
             }
 
             Rectangle {
                 anchors.fill: parent
-                color: dragHandle.isActive ? Style.sidebarDragHandleHoverBackground : "transparent"
+                anchors.rightMargin: 1
+                color: dragHandle.isActive ? Style.sidebarDragHandleHoverBackground : Style.sidebarBackgroundColour
                 Behavior on color { ColorAnimation { duration: 150 } }
             }
 
@@ -774,7 +785,6 @@ Item {
             }
         }
     } // RowLayout
-    } // ColumnLayout (top bar + body)
 
     // ── Step components ───────────────────────────────────────────────────
 
@@ -786,10 +796,7 @@ Item {
             wizardContainer: root
             showBackButton: false
             appOptionsButton: optionsButton
-            onNextClicked: {
-                eveVersionStepItem.syncState()   // commit version/arch/hv/platform + downloadUrl/size
-                root.nextStep()
-            }
+            onNextClicked: root.nextStep()
         }
     }
 
@@ -811,7 +818,7 @@ Item {
             wizardContainer: root
             appOptionsButton: optionsButton
             // Only go on when the settings can be written as they are
-            onNextClicked: if (checkConfig()) root.nextStep()
+            onNextClicked: root.nextStep()
             onBackClicked: root.previousStep()
         }
     }
@@ -821,7 +828,6 @@ Item {
         WritingStep {
             imageWriter: root.imageWriter
             wizardContainer: root
-            showBackButton: true
             appOptionsButton: optionsButton
             onNextClicked: {
                 if (isComplete) root.nextStep()

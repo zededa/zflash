@@ -553,7 +553,7 @@ bool DownloadThread::_openAndPrepareDevice()
 #ifdef Q_OS_DARWIN
         // On macOS, this might be due to permission issues
         QString msg = tr("Error opening disk device '%1'").arg(QString(_filename));
-        msg += "<br>"+tr("Please verify if 'EVE Imager' is allowed access to 'removable volumes' in privacy settings (under 'files and folders' or alternatively give it 'full disk access').");
+        msg += "<br>"+tr("Please verify if 'ZFlash' is allowed access to 'removable volumes' in privacy settings (under 'files and folders' or alternatively give it 'full disk access').");
         QStringList args("x-apple.systempreferences:com.apple.preference.security?Privacy_RemovableVolume");
         QProcess::execute("open", args);
         emit error(msg);
@@ -1278,6 +1278,11 @@ size_t DownloadThread::_writeFile(const char *buf, size_t len, WriteCompleteCall
             bytes_written = len;
             // Don't increment _bytesWritten here - callback will do it on completion
         } else {
+            if (_cancelled) {
+                _pendingHashFuture.waitForFinished();
+                if (onComplete) onComplete();
+                return 0;
+            }
             qDebug() << "Async write queue failed, falling back to sync";
             // Fallback to sync - wait for hash before releasing
             if (!_pendingHashFuture.isFinished()) {
@@ -1940,7 +1945,7 @@ void DownloadThread::_writeComplete()
     qDebug() << "Write done in" << _timer.elapsed() / 1000 << "seconds";
 
     /* Verify */
-    if (_verifyEnabled && !_verify())
+    if ((_verifyEnabled && !_verify()) || _cancelled)
     {
         _closeFiles();
         return;
@@ -2022,15 +2027,17 @@ void DownloadThread::_writeComplete()
     if (_dstIsFile && !_compressTo.isEmpty() && !_compressImageFile())
         return;     // failed or cancelled: the files are removed when the thread ends
 
+    if (_cancelled)
+        return;
     _imageFileComplete = true;
-    emit success();
-
-    if (_ejectEnabled && !_dstIsFile)
-    {
-        // Use canonical device path for eject (e.g., /dev/disk on macOS, not rdisk)
-        QString ejectPath = PlatformQuirks::getEjectDevicePath(_filename);
-        PlatformQuirks::ejectDisk(ejectPath);
+    bool ejected = false;
+    if (_ejectEnabled && !_dstIsFile) {
+        emit preparationStatusUpdate(tr("Ejecting drive…"));
+        const QString path = PlatformQuirks::getEjectDevicePath(_filename);
+        ejected = PlatformQuirks::ejectDisk(path) == PlatformQuirks::DiskResult::Success;
     }
+    emit writeOutcome(_verified, ejected);
+    emit success();
 }
 
 bool DownloadThread::_verify()
@@ -2104,7 +2111,12 @@ bool DownloadThread::_verify()
     qDebug() << "Verify hash:" << _verifyhash.result().toHex();
     qDebug() << "Verify done in" << t1.elapsed() / 1000.0 << "seconds";
 
-    if (_verifyhash.result() == _writehash.result() || !_verifyEnabled || _cancelled)
+    if (_cancelled)
+        return false;
+    if (!_verifyEnabled)
+        return true; // Skipped is not a successful integrity check.
+    _verified = _lastVerifyNow == _verifyTotal && _verifyhash.result() == _writehash.result();
+    if (_verified)
     {
         emit eventVerify(static_cast<quint32>(t1.elapsed()), true, 
                          _writehash.result().toHex(), _verifyhash.result().toHex());

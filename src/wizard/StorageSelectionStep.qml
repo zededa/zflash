@@ -19,69 +19,56 @@ WizardStepBase {
     required property ImageWriter imageWriter
     required property var wizardContainer
     
-    title: qsTr("Select storage device")
-    subtitle: qsTr("Choose the USB drive to write the installer to, or save it as an image file.")
+    title: qsTr("Choose a destination")
+    subtitle: qsTr("Select a drive or save the installer as a file.")
+    showForwardArrow: true
+    nextButtonText: wizardContainer.writeAnotherMode ? qsTr("Review choices") : qsTr("Configure device")
     showNextButton: true
-    nextButtonEnabled: wizardContainer && wizardContainer.selectedStorageName && wizardContainer.selectedStorageName.length > 0  // Disabled until user selects a storage device
-    
+    nextButtonEnabled: wizardContainer.hasDestination && !root.saveFileError &&
+                       (wizardContainer.saveToFile || !root.enumerationErrorMessage)
+
     // Forward the nextClicked signal as next() function
     // Only auto-advance if no system drive confirmation dialog is needed
     function next() {
         root.nextClicked()
     }
     
-    // Conditional next function for keyboard auto-advance
-    // Only auto-advance for non-system drives
     function conditionalNext() {
-        // Check if current selection is a system drive
-        if (dstlist.currentIndex >= 0) {
-            var currentItem = dstlist.itemAtIndex(dstlist.currentIndex)
-            if (currentItem && currentItem.isSystem) {
-                // Don't auto-advance for system drives - let the confirmation dialog handle it
-                return
-            }
-            
-            // Fallback: check model directly when itemAtIndex returns null
-            // (e.g., when using screen readers on Windows)
-            if (!currentItem) {
-                var model = root.imageWriter.getDriveList()
-                if (model && dstlist.currentIndex < model.rowCount()) {
-                    var modelIndex = model.index(dstlist.currentIndex, 0)
-                    if (modelIndex && modelIndex.valid) {
-                        var isSystemRole = 0x107
-                        var isSystem = model.data(modelIndex, isSystemRole)
-                        if (isSystem) {
-                            // Don't auto-advance for system drives
-                            return
-                        }
-                    }
-                }
-            }
-        }
-        // Safe to auto-advance for non-system drives
-        root.nextClicked()
+        if (!root.nextButtonEnabled || !isStorageItemSelectable(dstlist.currentIndex)) return
+        var row = dstlist.model.get(dstlist.currentIndex)
+        if (!row.isSystem && row.device === wizardContainer.selectedDeviceId)
+            root.nextClicked()
     }
-    
+
     property alias dstlist: dstlist
-    property string selectedDeviceName: ""
     property bool hasValidStorageOptions: false
-    property bool hasAnyDevices: false
     property bool hasOnlyReadOnlyDevices: false
     property string enumerationErrorMessage: ""
     // True while the list shows at least one row (selectable or not)
     property bool hasAnyVisibleRows: false
     
     Component.onCompleted: {
-        // Register the ListView for keyboard navigation
+        // Register both drive selection and the file alternative.
         root.registerFocusGroup("storage_list", function(){
-            return [dstlist, filterSystemDrives]
+            return [dstlist, filterSystemDrives, saveAsFileButton]
         }, 0)
         
         // Set the initial focus item to the ListView
         // Initial focus will automatically go to title, then first control (handled by WizardStepBase)
         
         // Initialize hasValidStorageOptions
+        root.enumerationErrorMessage = root.imageWriter.getDriveList().lastError || ""
         root.updateStorageStatus()
+        if (root.wizardContainer.selectedDeviceId.length) {
+            var model = root.imageWriter.getDriveList()
+            for (var i = 0; i < model.rowCount(); ++i) {
+                if (model.get(i).device === root.wizardContainer.selectedDeviceId) {
+                    dstlist.currentIndex = i
+                    dstlist.positionViewAtIndex(i, ListView.Contain)
+                    break
+                }
+            }
+        }
     }
     
     // Watch for device removal - when selectedStorageName becomes empty, clear the currentIndex
@@ -92,8 +79,7 @@ WizardStepBase {
             if (!wizardContainer.selectedStorageName || wizardContainer.selectedStorageName.length === 0) {
                 // Device was removed - clear the visual selection and ensure next button is disabled
                 dstlist.currentIndex = -1
-                root.selectedDeviceName = ""
-                root.nextButtonEnabled = false
+                root.saveFileError = ""
             }
         }
     }
@@ -104,6 +90,8 @@ WizardStepBase {
         target: root.imageWriter ? root.imageWriter.getDriveList() : null
         function onEnumerationError(errorMessage) {
             root.enumerationErrorMessage = errorMessage || ""
+            if (errorMessage && !root.wizardContainer.saveToFile)
+                root.wizardContainer.clearDestination()
             if (errorMessage) {
                 console.warn("Drive enumeration error:", errorMessage)
             }
@@ -129,75 +117,52 @@ WizardStepBase {
             Accessible.name: qsTr("Error: Could not list storage devices. %1").arg(root.enumerationErrorMessage)
         }
 
-        // The drive list sits in a card: a header row with the filter, then
-        // one row per drive.
-        ImCard {
+        RowLayout {
             Layout.fillWidth: true
-            Layout.fillHeight: true
-            padding: 0
-            spacing: 0
+            spacing: Style.spacingSmall
 
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.leftMargin: Style.cardPadding
-                Layout.rightMargin: Style.spacingSmall
-                Layout.preferredHeight: Style.scaled(48)
-                spacing: Style.spacingSmall
+            ImSwitch {
+                id: filterSystemDrives
+                checked: true
+                text: qsTr("Exclude system drives")
+                Accessible.description: qsTr("Turn off to include system drives in the list.")
 
-                Text {
-                    text: qsTr("Drives")
-                    font.family: Style.fontFamily
-                    font.pointSize: Style.fontSizeCaption
-                    font.weight: Style.fontWeightSemiBold
-                    font.letterSpacing: 1.1
-                    font.capitalization: Font.AllUppercase
-                    color: Style.muted
-                    Accessible.ignored: true
-                }
-
-                Item { Layout.fillWidth: true }
-
-                ImCheckBox {
-                    id: filterSystemDrives
-                    checked: true
-                    text: qsTr("Exclude system drives")
-                    Accessible.description: qsTr("When checked, system drives are hidden from the list. Uncheck to show all drives including system drives.")
-
-                    onToggled: {
-                        if (!checked) {
-                            // If warnings are disabled, bypass the confirmation dialog
-                            if (root.wizardContainer && root.wizardContainer.disableWarnings) {
-                                // Leave checkbox unchecked and continue showing system drives
-                                dstlist.forceActiveFocus()
-                            } else {
-                                // Ask for stern confirmation before disabling filtering
-                                confirmUnfilterPopup.open()
-                            }
-                        }
-                    }
-
-                    // Update storage status whenever checked state changes (from any source)
-                    onCheckedChanged: {
-                        // Defer the update to allow the model to update first
-                        Qt.callLater(root.updateStorageStatus)
+                onToggled: {
+                    if (checked)
+                        return
+                    if (root.wizardContainer && root.wizardContainer.disableWarnings) {
+                        dstlist.forceActiveFocus()
+                    } else {
+                        // Keep the list filtered until the user confirms.
+                        checked = true
+                        confirmUnfilterPopup.open()
                     }
                 }
-            }
 
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: 1
-                color: Style.border
+                // Update storage status whenever checked state changes (from any source)
+                onCheckedChanged: {
+                    if (checked && root.wizardContainer.selectedSystemDrive)
+                        root.wizardContainer.clearDestination()
+                    // Defer the update to allow the model to update first
+                    Qt.callLater(root.updateStorageStatus)
+                }
             }
+            Item { Layout.fillWidth: true }
+            Text {
+                text: qsTr("Updates automatically")
+                font.family: Style.fontFamily
+                font.pointSize: Style.fontSizeDescription
+                color: Style.muted
+            }
+        }
 
-        // Storage device list fills available space
         SelectionListView {
             id: dstlist
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.leftMargin: 1
-            Layout.rightMargin: 1
-            Layout.bottomMargin: Style.sectionBorderRadius / 2
+            Layout.maximumHeight: Layout.preferredHeight
+            Layout.preferredHeight: root.hasAnyVisibleRows ? Math.max(Style.scaled(86), contentHeight) : Style.scaled(142)
+            Layout.minimumHeight: Style.scaled(86)
             model: root.imageWriter.getDriveList()
             delegate: dstdelegate
             keyboardAutoAdvance: true
@@ -260,7 +225,7 @@ WizardStepBase {
                     
                     // Then advance to next step if possible (same as pressing Return)
                     Qt.callLater(function() {
-                        if (root.nextButtonEnabled) {
+                        if (root.nextButtonEnabled && item && !item.isSystem && item.isChosen) {
                             root.nextClicked()
                         }
                     })
@@ -284,22 +249,7 @@ WizardStepBase {
                 font.family: Style.fontFamily
                 font.pointSize: Style.fontSizeFormLabel
                 color: Style.muted
-                text: {
-                    // Check for enumeration error first
-                    if (root.enumerationErrorMessage.length > 0) {
-                        return qsTr("Could not list storage devices: %1").arg(root.enumerationErrorMessage)
-                    } else if (!root.hasAnyDevices) {
-                        return qsTr("No storage devices found")
-                    } else if (root.hasOnlyReadOnlyDevices) {
-                        if (filterSystemDrives.checked) {
-                            return qsTr("All visible devices are read-only.\nTry connecting a new device, or uncheck\n'Exclude system drives' above.")
-                        } else {
-                            return qsTr("All devices are read-only.\nPlease connect a writable storage device.")
-                        }
-                    } else {
-                        return qsTr("All devices are hidden by the filter.\nUncheck 'Exclude system drives' above\nto show system drives.")
-                    }
-                }
+                text: root.enumerationErrorMessage ? "" : root.getStorageStatusMessage()
                 Accessible.role: Accessible.StatusBar
                 Accessible.name: text
                 Accessible.ignored: false
@@ -328,21 +278,22 @@ WizardStepBase {
                 }
             }
         }
-        } // ImCard
 
         // The other destination: an image file
         ImBanner {
             Layout.fillWidth: true
-            visible: root.wizardContainer.saveToFile || root.saveFileError.length > 0
+            visible: root.wizardContainer.saveToFile || root.saveFileError.length > 0 || root.wizardContainer.destinationNotice.length > 0
             kind: root.saveFileError.length > 0 ? "err" : "info"
             text: root.saveFileError.length > 0
                   ? root.saveFileError
-                  : qsTr("The image will be saved as a file, not written to a drive: %1").arg(root.wizardContainer.saveFilePath)
+                  : root.wizardContainer.saveToFile ? qsTr("Save to %1. An existing file will be replaced.").arg(root.wizardContainer.saveFilePath)
+                  : root.wizardContainer.destinationNotice
         }
 
         // What the image needs, so the size limits in the list make sense
         Text {
             Layout.fillWidth: true
+            visible: !root.wizardContainer.saveToFile && root.hasAnyVisibleRows
             text: root.wizardContainer && root.driveImageSize > 0
                   ? qsTr("The selected image takes %1 on the drive. Everything on the drive you choose will be erased.")
                         .arg(root.imageWriter.formatSize(root.driveImageSize))
@@ -353,33 +304,49 @@ WizardStepBase {
             wrapMode: Text.WordWrap
         }
 
-        RowLayout {
+        Rectangle {
             Layout.fillWidth: true
-            spacing: Style.spacingSmallPlus
+            implicitHeight: 1
+            color: Style.border
+        }
 
-            Text {
-                Layout.fillWidth: true
-                text: qsTr("Or, instead of a drive:")
-                horizontalAlignment: Text.AlignRight
-                font.family: Style.fontFamily
-                font.pointSize: Style.fontSizeDescription
-                color: Style.muted
+        ImButton {
+            id: saveAsFileButton
+            Layout.fillWidth: true
+            Layout.preferredHeight: Style.scaled(54)
+            topInset: 0
+            bottomInset: 0
+            leftPadding: Style.cardPadding
+            rightPadding: Style.cardPadding
+            text: root.wizardContainer.saveToFile ? qsTr("Change file…") : qsTr("Save as a file")
+            background: Rectangle {
+                radius: Style.controlBorderRadius
+                color: saveAsFileButton.hovered || saveAsFileButton.visualFocus ? Style.accentSoft : "transparent"
             }
-
-            ImButton {
-                id: saveAsFileButton
-                text: root.wizardContainer.saveToFile ? qsTr("Change file…") : qsTr("Save as file…")
-                accessibleDescription: qsTr("Save the image, with your configuration, as a file instead of writing it to a drive: to write it later, or for network installation.")
-                onClicked: {
-                    // One format: straight to the file name. Several: ask which.
-                    var formats = root.saveFormats()
-                    if (formats.length === 1)
-                        root.chooseImageFile(formats[0].id)
-                    else
-                        saveFormatDialog.open()
+            contentItem: RowLayout {
+                spacing: Style.spacingSmallPlus
+                ImIcon { name: "folder"; color: Style.accentText; size: Style.scaled(19) }
+                Text {
+                    Layout.fillWidth: true
+                    text: saveAsFileButton.text
+                    font.family: Style.fontFamily
+                    font.weight: Style.fontWeightSemiBold
+                    font.pointSize: Style.fontSizeSm
+                    color: Style.text
                 }
+                ImIcon { name: "chevron-down"; rotation: -90; color: Style.text; size: Style.scaled(16) }
+            }
+            accessibleDescription: qsTr("Save the image, with your configuration, as a file instead of writing it to a drive: to write it later, or for network installation.")
+            onClicked: {
+                // One format: straight to the file name. Several: ask which.
+                var formats = root.saveFormats()
+                if (formats.length === 1)
+                    root.chooseImageFile(formats[0].id)
+                else
+                    saveFormatDialog.open()
             }
         }
+        Item { Layout.fillHeight: true; Layout.preferredHeight: 0 }
     }
     ]
 
@@ -488,7 +455,8 @@ WizardStepBase {
             add = format.ext
         path += add
         fileName += add
-        if (w.useLocalImage && path === w.eveLocalImagePath) {
+        if (w.useLocalImage && root.imageWriter.sameImageFile(w.eveLocalImagePath, path, format.id === "zst")) {
+            w.clearDestination()
             root.saveFileError = qsTr("That is the image file being read. Choose another name or folder.")
             return
         }
@@ -497,11 +465,13 @@ WizardStepBase {
         w.saveCompressed = format.id === "zst"
         root.saveFileError = ""
         root.imageWriter.setDstFile(path, w.saveCompressed)
-        root.selectedDeviceName = ""
+        w.selectedDeviceId = ""
+        w.selectedSystemDrive = false
+        w.selectedStorageDetail = ""
+        w.destinationNotice = ""
         dstlist.currentIndex = -1
         w.saveFilePath = path
         w.selectedStorageName = qsTr("File %1").arg(fileName)
-        root.nextButtonEnabled = true
     }
 
     // Which kind of file to save
@@ -623,13 +593,7 @@ WizardStepBase {
         imageWriter: root.imageWriter
         dialogTitle: qsTr("Save the image as")
         onAccepted: {
-            var s = String(selectedFile)
-            if (s.indexOf("file://") === 0) {
-                s = s.substring(7)
-                if (/^\/[A-Za-z]:/.test(s))     // file:///C:/… on Windows
-                    s = s.substring(1)
-            }
-            s = decodeURIComponent(s)
+            var s = root.imageWriter.localFilePath(selectedFile)
             if (s.length > 0)
                 root.useImageFile(s, root.pendingFormat)
         }
@@ -659,11 +623,11 @@ WizardStepBase {
             readonly property bool shouldHide: isSystem && filterSystemDrives.checked
             // The drive cannot hold the selected image (only when the image size is known)
             readonly property bool tooSmall: !isRpiboot && !isFastbootStorage && root.isTooSmallForImage(size)
-            readonly property bool unselectable: (isReadOnly && !isRpiboot && !isFastbootStorage) || tooSmall
+            readonly property bool unselectable: !root.eligible(dstitem)
             
             // Accessibility properties
             Accessible.role: Accessible.ListItem
-            Accessible.name: dstitem.description + ". " + imageWriter.formatSize(parseFloat(dstitem.size)) + (dstitem.mountpoints.length > 0 ? ". " + qsTr("Mounted as %1").arg(dstitem.mountpoints.join(", ")) : "") + (dstitem.tooSmall ? ". " + root.tooSmallText() : (dstitem.unselectable ? ". " + qsTr("Read-only") : ""))
+            Accessible.name: dstitem.description + " " + dstitem.device + ". " + imageWriter.formatSize(parseFloat(dstitem.size)) + (dstitem.mountpoints.length > 0 ? ". " + qsTr("Mounted as %1").arg(dstitem.mountpoints.join(", ")) : "") + (dstitem.tooSmall ? ". " + root.tooSmallText() : (dstitem.unselectable ? ". " + qsTr("Read-only") : ""))
             Accessible.focusable: true
             Accessible.ignored: false
             
@@ -675,32 +639,27 @@ WizardStepBase {
             }
             
             width: dstlist.width
-            height: shouldHide ? 0 : Style.scaled(68)
+            height: shouldHide ? 0 : Style.scaled(86)
             visible: !shouldHide
 
             readonly property bool isCurrent: dstlist.currentIndex === dstitem.index
             // Chosen for writing (not just the keyboard cursor)
-            readonly property bool isChosen: isCurrent && root.wizardContainer
-                                             && root.wizardContainer.selectedStorageName.length > 0
-                                             && root.selectedDeviceName === (dstitem.description || dstitem.device)
+            readonly property bool isChosen: !shouldHide && !unselectable
+                && root.wizardContainer.selectedDeviceId === device
+            Accessible.selected: isChosen
 
             Rectangle {
                 id: dstbgrect
                 anchors.fill: parent
-                color: dstitem.isCurrent ? Style.listViewHighlightColor :
-                       (dstMouseArea.containsMouse && !dstitem.unselectable ? Style.listViewHoverRowBackgroundColor : "transparent")
-                anchors.rightMargin: (dstlist.contentHeight > dstlist.height ? Style.scrollBarWidth : 0)
+                anchors.rightMargin: dstlist.contentHeight > dstlist.height ? Style.scrollBarWidth : 0
+                anchors.bottomMargin: Style.spacingSmall
+                radius: Style.controlBorderRadius
+                color: dstitem.isChosen ? Style.accentSoft : dstitem.unselectable ? "transparent"
+                       : dstMouseArea.containsMouse ? Style.surface2 : Style.surface
+                border.color: dstitem.isChosen || (dstitem.isCurrent && dstlist.activeFocus)
+                              ? Style.accent : Style.border
                 Accessible.ignored: true
 
-                // Divider between rows
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: 1
-                    color: Style.border
-                }
-                
                 MouseArea {
                     id: dstMouseArea
                     anchors.fill: parent
@@ -752,7 +711,7 @@ WizardStepBase {
                         spacing: Style.spacingXXSmall
                         
                         MarqueeText {
-                            text: dstitem.description
+                            text: dstitem.description || dstitem.device
                             font.pointSize: Style.fontSizeFormLabel
                             font.family: Style.fontFamily
                             font.weight: Style.fontWeightMedium
@@ -765,6 +724,10 @@ WizardStepBase {
                             text: {
                                 var t = dstitem.isRpiboot ? qsTr("Ready for USB boot")
                                                           : imageWriter.formatSize(parseFloat(dstitem.size))
+                                if (dstitem.isUsb)
+                                    t += " · USB"
+                                if (dstitem.device)
+                                    t += " · " + dstitem.device
                                 if (dstitem.mountpoints.length > 0)
                                     t += " · " + qsTr("Mounted as %1").arg(dstitem.mountpoints.join(", "))
                                 return t
@@ -777,14 +740,32 @@ WizardStepBase {
                         }
                     }
                     
-                    // Status: selected / too small / read-only
-                    ImPill {
-                        visible: dstitem.unselectable || dstitem.isChosen
-                        kind: dstitem.tooSmall ? "err" : dstitem.unselectable ? "warn" : "neutral"
-                        text: dstitem.tooSmall ? root.tooSmallText()
-                            : dstitem.unselectable ? qsTr("Read-only")
-                            : qsTr("Selected")
+                    Text {
+                        visible: dstitem.unselectable
+                        Layout.maximumWidth: dstbgrect.width * 0.41
+                        text: dstitem.tooSmall ? root.tooSmallText() : qsTr("Read-only")
+                        wrapMode: Text.WordWrap
+                        horizontalAlignment: Text.AlignRight
+                        font.family: Style.fontFamily
+                        font.pointSize: Style.fontSizeDescription
+                        color: dstitem.tooSmall ? Style.err : Style.warn
                         Accessible.ignored: true
+                    }
+                    Rectangle {
+                        visible: !dstitem.unselectable
+                        implicitWidth: Style.scaled(21)
+                        implicitHeight: implicitWidth
+                        radius: width / 2
+                        color: dstitem.isChosen ? Style.accent : "transparent"
+                        border.width: dstitem.isChosen ? 0 : 1
+                        border.color: Style.muted
+                        ImIcon {
+                            anchors.centerIn: parent
+                            visible: dstitem.isChosen
+                            name: "check"
+                            color: Style.accentContrast
+                            size: Style.scaled(15)
+                        }
                     }
                 }
             }
@@ -805,7 +786,7 @@ WizardStepBase {
 
     // Storage selection function
     function selectDstItem(dstitem) {
-        if (dstitem.unselectable) {
+        if (!eligible(dstitem)) {
             return
         }
 
@@ -825,176 +806,71 @@ WizardStepBase {
             imageWriter.setFastbootDevice(dstitem.device, dstitem.size)
         } else if (dstitem.isRpiboot && typeof imageWriter.setRpibootDevice === "function") {
             imageWriter.setRpibootDevice(dstitem.device)
-        } else {
-            imageWriter.setDst(dstitem.device, dstitem.size)
+        } else if (!imageWriter.selectDrive(dstitem.device, dstitem.size, false)) {
+            root.wizardContainer.clearDestination(qsTr("The drive changed. Choose it again."))
+            return
         }
         root.wizardContainer.saveFilePath = ""
         root.wizardContainer.setSaveVariant("")
         root.wizardContainer.saveCompressed = false
         root.saveFileError = ""
-        selectedDeviceName = dstitem.description || dstitem.device
+        root.wizardContainer.selectedDeviceId = dstitem.device
+        root.wizardContainer.selectedSystemDrive = false
+        root.wizardContainer.destinationNotice = ""
         root.wizardContainer.selectedStorageName = dstitem.description || dstitem.device
+        root.wizardContainer.selectedStorageDetail = dstitem.isRpiboot ? qsTr("Ready for USB boot")
+            : imageWriter.formatSize(parseFloat(dstitem.size)) + (dstitem.isUsb ? " · USB" : "") + " · " + dstitem.device
 
-        // Do not auto-advance; enable Next
-        root.nextButtonEnabled = true
     }
     
-    // Select drive by model index (used when delegate item is not available,
-    // e.g., when using screen readers where itemAtIndex() returns null)
     function selectDriveByIndex(index) {
-        var model = root.imageWriter.getDriveList()
-        if (!model || index < 0 || index >= model.rowCount()) {
-            return
-        }
-        
-        var modelIndex = model.index(index, 0)
-        if (!modelIndex || !modelIndex.valid) {
-            return
-        }
-        
-        // Role values from DriveListModel (Qt::UserRole + 1, etc.)
-        var deviceRole = 0x101
-        var descriptionRole = 0x102
-        var sizeRole = 0x103
-        var isReadOnlyRole = 0x106
-        var isSystemRole = 0x107
-        var mountpointsRole = 0x108
-        var isFastbootStorageRole = 0x10B
-
-        var isReadOnly = model.data(modelIndex, isReadOnlyRole)
-        if (isReadOnly) {
-            return  // Can't select read-only devices
-        }
-        if (root.isTooSmallForImage(model.data(modelIndex, sizeRole))) {
-            return  // Can't select devices the image does not fit on
-        }
-
-        var isSystem = model.data(modelIndex, isSystemRole)
-        var device = model.data(modelIndex, deviceRole)
-        var description = model.data(modelIndex, descriptionRole)
-        var size = model.data(modelIndex, sizeRole)
-        var mountpoints = model.data(modelIndex, mountpointsRole) || []
-        var isFastbootStorage = model.data(modelIndex, isFastbootStorageRole) || false
-
-        // Create a mock item object with the required properties
-        var mockItem = {
-            unselectable: isReadOnly,
-            isSystem: isSystem,
-            isFastbootStorage: isFastbootStorage,
-            isRpiboot: false,
-            device: device,
-            description: description,
-            size: size,
-            mountpoints: mountpoints
-        }
-        
-        root.selectDstItem(mockItem)
+        if (isStorageItemSelectable(index))
+            root.selectDstItem(dstlist.model.get(index))
     }
 
-    // Check if a storage item at the given index is selectable (not read-only and not hidden)
+    function eligible(item) {
+        if (item.isSystem && filterSystemDrives.checked) return false
+        return item.isRpiboot || item.isFastbootStorage ||
+               (!item.isReadOnly && !root.isTooSmallForImage(item.size))
+    }
+
     function isStorageItemSelectable(index) {
         var model = root.imageWriter.getDriveList()
-        if (!model || index < 0 || index >= model.rowCount()) {
-            return false
-        }
-        
-        var sizeRole = 0x103
-        var isReadOnlyRole = 0x106
-        var isSystemRole = 0x107
-        
-        var idx = model.index(index, 0)
-        var isReadOnly = model.data(idx, isReadOnlyRole)
-        var isSystem = model.data(idx, isSystemRole)
-        
-        // Item is selectable if it's not read-only, large enough for the image,
-        // and either not a system drive or filter is off
-        var shouldHide = isSystem && filterSystemDrives.checked
-        return !isReadOnly && !shouldHide && !root.isTooSmallForImage(model.data(idx, sizeRole))
+        return model && index >= 0 && index < model.rowCount() && eligible(model.get(index))
     }
-    
-    // Check if there are any selectable items in the list
-    function hasSelectableItems() {
-        var model = root.imageWriter.getDriveList()
-        if (!model || model.rowCount() === 0) {
-            return false
-        }
-        
-        for (var i = 0; i < model.rowCount(); i++) {
-            if (isStorageItemSelectable(i)) {
-                return true
-            }
-        }
-        return false
-    }
-    
-    // Update storage status properties for accessibility messages
+
     function updateStorageStatus() {
         var model = root.imageWriter.getDriveList()
-        root.hasValidStorageOptions = hasSelectableItems()
-        root.hasAnyDevices = model && model.rowCount() > 0
+        var visibleRows = false
+        var selectable = false
+        var allReadOnly = true
+        for (var i = 0; i < model.rowCount(); ++i) {
+            var item = model.get(i)
+            if (item.isSystem && filterSystemDrives.checked) continue
+            visibleRows = true
+            if (!item.isReadOnly) allReadOnly = false
+            if (eligible(item)) selectable = true
+        }
+        root.hasAnyVisibleRows = visibleRows
+        root.hasValidStorageOptions = selectable
+        root.hasOnlyReadOnlyDevices = visibleRows && allReadOnly
+    }
 
-        // Rows that are actually drawn: everything except filtered system drives
-        var anyVisible = false
-        if (root.hasAnyDevices) {
-            for (var r = 0; r < model.rowCount(); r++) {
-                var isSys = model.data(model.index(r, 0), 0x107)
-                if (!(isSys && filterSystemDrives.checked)) {
-                    anyVisible = true
-                    break
-                }
-            }
-        }
-        root.hasAnyVisibleRows = anyVisible
-        
-        // Check if we only have read-only devices
-        if (root.hasAnyDevices && !root.hasValidStorageOptions) {
-            var isReadOnlyRole = 0x106
-            var allReadOnly = true
-            for (var i = 0; i < model.rowCount(); i++) {
-                var idx = model.index(i, 0)
-                var isReadOnly = model.data(idx, isReadOnlyRole)
-                if (!isReadOnly) {
-                    allReadOnly = false
-                    break
-                }
-            }
-            root.hasOnlyReadOnlyDevices = allReadOnly
-        } else {
-            root.hasOnlyReadOnlyDevices = false
-        }
-    }
-    
-    // Get the storage status message for accessibility
     function getStorageStatusMessage() {
-        // Check for enumeration error first
-        if (root.enumerationErrorMessage.length > 0) {
-            return qsTr("Could not list storage devices: %1. This may be a permissions issue. Try running the application with administrator privileges.").arg(root.enumerationErrorMessage)
-        } else if (!root.hasAnyDevices) {
-            return qsTr("No storage devices found. Please connect a storage device to continue.")
-        } else if (root.hasOnlyReadOnlyDevices) {
-            if (filterSystemDrives.checked) {
-                return qsTr("No valid storage devices are currently available. All visible devices are read-only. Try connecting a new storage device, or uncheck 'Exclude system drives' to show hidden system drives.")
-            } else {
-                return qsTr("No valid storage devices are currently available. All devices are read-only. Please connect a writable storage device to continue.")
-            }
-        } else {
-            return qsTr("No valid storage devices are currently available. Uncheck 'Exclude system drives' to show hidden system drives, or connect a new storage device.")
-        }
+        if (enumerationErrorMessage) return enumerationErrorMessage
+        if (hasOnlyReadOnlyDevices) return qsTr("These drives are read-only. Connect a writable USB drive.")
+        if (hasAnyVisibleRows && !hasValidStorageOptions) return tooSmallText()
+        if (driveImageSize > 0)
+            return qsTr("Connect a USB drive with at least %1 of usable space. It will appear here automatically.").arg(imageWriter.formatSize(driveImageSize))
+        return qsTr("Connect a writable USB drive. It will appear here automatically.")
     }
+
     // Stern confirmation when disabling system drive filtering
     ConfirmUnfilterDialog {
         id: confirmUnfilterPopup
         imageWriter: root.imageWriter
         overlayParent: root.wizardContainer && root.wizardContainer.overlayRootRef ? root.wizardContainer.overlayRootRef : (root.Window.window ? root.Window.window.overlayRootItem : null)
-        onConfirmed: {
-            // user chose to disable filter; leave checkbox unchecked
-            // updateStorageStatus will be called via onCheckedChanged
-        }
-        onCancelled: {
-            // Re-enable the filter checkbox and keep system drives hidden
-            filterSystemDrives.checked = true
-            // updateStorageStatus will be called via onCheckedChanged
-        }
+        onConfirmed: filterSystemDrives.checked = false
         onClosed: {
             if (filterSystemDrives.checked === false) {
                 dstlist.forceActiveFocus()
@@ -1010,19 +886,21 @@ WizardStepBase {
         imageWriter: root.imageWriter
         overlayParent: root.wizardContainer && root.wizardContainer.overlayRootRef ? root.wizardContainer.overlayRootRef : (root.Window.window ? root.Window.window.overlayRootItem : null)
         onConfirmed: {
-            root.imageWriter.setDst(systemDriveConfirm.device, systemDriveConfirm.deviceSize)
-            root.wizardContainer.saveFilePath = ""
-            root.wizardContainer.setSaveVariant("")
-        root.wizardContainer.saveCompressed = false
+            var w = root.wizardContainer
+            if (filterSystemDrives.checked ||
+                !root.imageWriter.selectDrive(systemDriveConfirm.device, systemDriveConfirm.deviceSize, true)) {
+                w.clearDestination(qsTr("The drive changed. Choose it again."))
+                return
+            }
+            w.saveFilePath = ""
+            w.setSaveVariant("")
+            w.saveCompressed = false
             root.saveFileError = ""
-            root.selectedDeviceName = systemDriveConfirm.driveName || systemDriveConfirm.device
-            root.wizardContainer.selectedStorageName = systemDriveConfirm.driveName || systemDriveConfirm.device
-            // Re-enable filtering after selection via confirmation path
-            filterSystemDrives.checked = true
-            // updateStorageStatus will be called via onCheckedChanged
-            // Enable Next
-            root.nextButtonEnabled = true
-            // Auto-advance after explicit confirmation on a system drive
+            w.destinationNotice = ""
+            w.selectedDeviceId = systemDriveConfirm.device
+            w.selectedSystemDrive = true
+            w.selectedStorageName = systemDriveConfirm.driveName || systemDriveConfirm.device
+            w.selectedStorageDetail = systemDriveConfirm.sizeStr + " · " + systemDriveConfirm.device
             root.next()
         }
         onCancelled: {

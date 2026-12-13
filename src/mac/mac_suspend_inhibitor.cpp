@@ -4,7 +4,7 @@
 
 MacSuspendInhibitor::MacSuspendInhibitor()
 {
-    CFStringRef name = CFSTR("EVE Imager");
+    CFStringRef name = CFSTR("ZFlash");
 
     // Prevent system sleep
     auto result = IOPMAssertionCreateWithName(

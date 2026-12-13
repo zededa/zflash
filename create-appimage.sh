@@ -173,7 +173,7 @@ QML_SOURCES_PATH="$PWD/src/qmlcomponents/"
 
 # Location of AppDir and output file
 APPDIR="$PWD/AppDir-$ARCH"
-OUTPUT_FILE="$PWD/EVE_Imager-${GIT_VERSION}-desktop-${ARCH}.AppImage"
+OUTPUT_FILE="$PWD/ZFlash-${GIT_VERSION}-desktop-${ARCH}.AppImage"
 
 # Tools directory for downloaded binaries
 TOOLS_DIR="$PWD/appimage-tools"
@@ -231,7 +231,7 @@ fi
 mkdir -p "$APPDIR"
 mkdir -p "$BUILD_DIR"
 
-echo "Building rpi-imager for $ARCH..."
+echo "Building ZFlash for $ARCH..."
 # Configure and build with CMake
 cd "$BUILD_DIR"
 
@@ -262,21 +262,13 @@ echo "Creating AppDir..."
 make DESTDIR="$APPDIR" install
 cd ..
 
-# Fork rename fix: the installed GUI binary is 'eve-imager', but the desktop
-# file inherited from rpi-imager still points Exec= at 'rpi-imager'. Rewrite the
-# Exec line so linuxdeploy and desktop launchers resolve the real binary.
+# Use a relative executable name inside the relocatable AppImage.
 INSTALLED_DESKTOP="$APPDIR/usr/share/applications/com.raspberrypi.rpi-imager.desktop"
-if [ -f "$INSTALLED_DESKTOP" ]; then
-    sed -i 's|^Exec=.*|Exec=eve-imager %F|' "$INSTALLED_DESKTOP"
-fi
-
-# Copy the desktop file from debian directory
-if [ ! -f "$APPDIR/usr/share/applications/com.raspberrypi.rpi-imager.desktop" ]; then
+if [ ! -f "$INSTALLED_DESKTOP" ]; then
     mkdir -p "$APPDIR/usr/share/applications"
-    cp "debian/com.raspberrypi.rpi-imager.desktop" "$APPDIR/usr/share/applications/"
-    # Update the Exec line to match the AppImage requirements (preserve %F for file arguments)
-    sed -i 's|Exec=.*|Exec=rpi-imager %F|' "$APPDIR/usr/share/applications/com.raspberrypi.rpi-imager.desktop"
+    cp "debian/com.raspberrypi.rpi-imager.desktop" "$INSTALLED_DESKTOP"
 fi
+sed -i 's|^Exec=.*|Exec=zflash %F|' "$INSTALLED_DESKTOP"
 
 # Create the AppRun file if not created by the install process
 if [ ! -f "$APPDIR/AppRun" ]; then
@@ -335,7 +327,7 @@ if [ "$(id -u)" = "0" ]; then
 fi
 
 # The binary handles privilege elevation internally via pkexec if needed
-exec "${HERE}/usr/bin/eve-imager" "$@"
+exec "${HERE}/usr/bin/zflash" "$@"
 EOF
     chmod +x "$APPDIR/AppRun"
 fi
@@ -427,8 +419,8 @@ export LD_LIBRARY_PATH="$QT_DIR/lib:$LD_LIBRARY_PATH"
     --verbosity=0
 
 # Rename the output file from linuxdeploy's default name to our versioned name
-# linuxdeploy creates: EVE_Imager-${ARCH}.AppImage (based on Name= in desktop file)
-LINUXDEPLOY_OUTPUT="EVE_Imager-${ARCH}.AppImage"
+# linuxdeploy creates: ZFlash-${ARCH}.AppImage (based on Name= in desktop file)
+LINUXDEPLOY_OUTPUT="ZFlash-${ARCH}.AppImage"
 if [ -f "$LINUXDEPLOY_OUTPUT" ]; then
     echo "Renaming '$LINUXDEPLOY_OUTPUT' to '$(basename "$OUTPUT_FILE")'"
     mv "$LINUXDEPLOY_OUTPUT" "$OUTPUT_FILE"
