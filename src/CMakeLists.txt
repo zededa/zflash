@@ -735,6 +735,7 @@ if(NOT BUILD_CLI_ONLY)
         wizard/dialogs/DebugOptionsDialog.qml
         wizard/dialogs/ConfirmOtpProgramDialog.qml
         qmlcomponents/BaseDialog.qml
+        qmlcomponents/ImModalScrim.qml
         qmlcomponents/ImButton.qml
         qmlcomponents/ImButtonRed.qml
         qmlcomponents/ImCheckBox.qml

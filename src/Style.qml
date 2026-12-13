@@ -87,7 +87,7 @@ Item {
     readonly property color accentSoft: tint(surface, accent, 0.10)
     readonly property color accentText: themeMode === "solarized" ? Qt.darker(accent, 1.35) : accent
     readonly property color accentContrast: themeMode === "solarized" ? "#ffffff" : colors.primaryForeground
-    readonly property color scrim: Qt.rgba(0, 0, 0, dark ? 0.55 : 0.35)
+    readonly property color scrim: Qt.rgba(0, 0, 0, 0.60)
 
     // Status pills, banners and progress
     readonly property color ok: colors.badgeOnlineFg
