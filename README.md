@@ -20,7 +20,7 @@ ZFlash downloads EVE-OS releases listed in the [EVE-OS release list](eve-release
   - _Simple_: controller (three ZEDEDA clusters or _Custom controller_), WiFi, _My network uses a proxy_, and _My network inspects encrypted traffic_ with the inspection CA certificate (for a proxy or a firewall that opens HTTPS traffic)
   - _Advanced_ adds: controller root certificate and onboarding certificate/key, network interfaces (DHCP or static, NTP servers, VLANs, management or not), a proxy found by automatic discovery (WPAD) or a PAC script, the do-not-proxy list, several inspection CA certificates, install / `/persist` / wipe disks, soft serial number, console, auto-reboot, an SSH key for the debug console, and a bootstrap config exported by the controller
 - **Save as a file** — instead of writing to a drive, save the image with your configuration: as a raw image (`.raw`, or compressed `.raw.zst`) to write later, or as the release's installer ISO or network boot archive (`installer-net.tar`) for network (PXE) installation
-- **Local image support** — bypass the GitHub release browser and write an image file you already have instead: `.raw`, `.img`, `.raw.zst` or `.iso`, including one saved earlier with this app
+- **Local image support** — bypass the release list and write an image file you already have instead: `.raw`, `.img`, `.raw.zst` or `.iso`, including one saved earlier with this app
 - **Write + verify** — streams the download directly to the USB device, checks the image against the SHA-256 from the release list, and verifies the written data afterwards; the Write page shows the percentage, the amount written and the current stage
 - **Write again** — after a finished, cancelled or failed write you can write the same image to another drive, or go back and change the selection, without restarting the app
 - **5-step wizard** — Version → Storage → Configuration → Write → Done
@@ -151,7 +151,7 @@ EVE-OS publishes installer images for:
 
 > **Note:** The raw image is what gets written to a drive; the release's installer ISO and network boot archive are offered on the Storage step for saving. An ISO has no CONFIG partition: it carries the same file system as a file, `config.img`, and ZFlash writes the configuration there. The network boot archive holds that same ISO, and its `config.img` is reached the same way. The installation options (disks, soft serial, console, reboot) and the OnLogic FR201 setup need the raw image.
 
-> **Note:** If a release is missing from the version list, it may be incorrectly marked as `prerelease=true` on GitHub. Ask the EVE team to correct the release — no code change is needed in ZFlash.
+> **Note:** If a release is missing from the version list, add it to [`eve-releases/eve-os.json`](eve-releases/README.md); the app loads that file when it starts, so no new ZFlash build is needed.
 
 ---
 

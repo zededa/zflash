@@ -90,7 +90,7 @@ jobs:
         run: |
           ver="$IMAGER_VERSION_OVERRIDE"
           mkdir -p dist
-          mv "EVE_Imager-${ver}-desktop-x86_64.AppImage" "dist/ZFlash-${ver}-linux-x86_64.AppImage"
+          mv "ZFlash-${ver}-desktop-x86_64.AppImage" "dist/ZFlash-${ver}-linux-x86_64.AppImage"
           ls -l dist
 
       - uses: actions/upload-artifact@v7
@@ -231,7 +231,7 @@ jobs:
         run: |
           ver="$IMAGER_VERSION_OVERRIDE"
           mkdir -p dist
-          mv "build/installer/imager-${ver}.exe" "dist/ZFlash-${ver}-windows-x64-setup.exe"
+          mv "build/installer/ZFlash-${ver}.exe" "dist/ZFlash-${ver}-windows-x64-setup.exe"
           ls -l dist
 
       - name: Check the signatures
@@ -242,7 +242,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if (-not $env:EXPECTED_PUBLISHER) { throw "WINDOWS_PUBLISHER is not set on the zflash-release environment" }
-          $files = @(Get-ChildItem dist -Filter '*-setup.exe') + @(Get-Item build\deploy\eve-imager.exe)
+          $files = @(Get-ChildItem dist -Filter '*-setup.exe') + @(Get-Item build\deploy\ZFlash.exe)
           $failed = 0
           foreach ($file in $files) {
             $sig = Get-AuthenticodeSignature -FilePath $file.FullName
@@ -285,6 +285,14 @@ jobs:
           modules: qtimageformats qtshadertools
           cache: true
 
+      - name: Install the DMG packager
+        # src/mac/package_dmg.sh lays out the DMG with dmgbuild, which works
+        # without a Finder session (create-dmg needs one).
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zflash-dmg"
+          "$RUNNER_TEMP/zflash-dmg/bin/python" -m pip install dmgbuild==1.6.7
+          echo "$RUNNER_TEMP/zflash-dmg/bin" >> "$GITHUB_PATH"
+
       - name: Import the Developer ID certificate
         id: cert
         if: inputs.sign
@@ -296,7 +304,6 @@ jobs:
           for name in CSC_LINK CSC_KEY_PASSWORD; do
             [ -n "${!name}" ] || { echo "::error::$name is not set on the zflash-release environment"; exit 1; }
           done
-          brew install create-dmg
           # A keychain of this job's own, removed in the last step.
           kc="$RUNNER_TEMP/zflash-signing.keychain-db"
           kcpw=$(openssl rand -hex 24)
@@ -332,7 +339,7 @@ jobs:
         run: |
           ver="$IMAGER_VERSION_OVERRIDE"
           mkdir -p dist
-          mv "build/EVE-Imager-${ver}.dmg" "dist/ZFlash-${ver}-macos-universal.dmg"
+          mv "build/ZFlash-${ver}.dmg" "dist/ZFlash-${ver}-macos-universal.dmg"
           ls -l dist
 
       - name: Notarize
