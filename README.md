@@ -246,6 +246,38 @@ The UI follows the ZEDEDA product style: a light grey page, white cards with thi
 ./build/eve-imager.app/Contents/MacOS/eve-imager --log-file /tmp/eve-imager.log
 ```
 
+### Continuous integration and releases
+
+- `.github/workflows/build.yml` builds the Linux AppImage (x86_64), Windows installer (x64) and
+  macOS DMG (universal) for every pull request, versioned `0.0.0-ci.<run number>`. The packages are
+  attached to the workflow run as artifacts.
+- `.github/workflows/release.yml` is started manually (Actions → Release → Run workflow) with a tag
+  `vX.Y.Z` (a suffix such as `-rc1` is allowed); the version of the packages is taken from the tag
+  instead of `git describe`. It builds the same packages, creates the GitHub release (as a draft by
+  default) and uploads the packages, named `ZFlash-<version>-…`, plus a `SHA256SUMS` file.
+- Releases are signed by default ("Sign the Windows and macOS packages" in the Run workflow form).
+  The Windows and macOS jobs then run in the `zflash-release` environment, which waits for an
+  approval and is limited to the `zflash` branch:
+  - Windows: the app, the installer and its uninstaller are signed by **Zededa Germany GmbH** through
+    Azure Artifact Signing. The job signs in to Azure with GitHub OIDC (no stored password); the
+    environment variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SIGN_ENDPOINT`,
+    `AZURE_SIGN_ACCOUNT`, `AZURE_SIGN_PROFILE` and `WINDOWS_PUBLISHER` configure it. Locally, CMake
+    takes the same setup through `-DSIGNTOOL`, `-DIMAGER_SIGN_DLIB` and `-DIMAGER_SIGN_DLIB_METADATA`
+    (or `-DIMAGER_SIGN_CERT_SHA1` for a certificate in the local store).
+  - macOS: the app and the DMG are signed with the Developer ID of Zededa Germany GmbH, then the DMG
+    is notarized by Apple and the ticket stapled. The environment secrets `CSC_LINK` (base64 `.p12`),
+    `CSC_KEY_PASSWORD`, `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` configure it.
+  - Apple sometimes holds a submission for "in-depth analysis" for hours or days, mostly for new apps.
+    The Release workflow waits 20 minutes; if Apple has not answered by then, it still creates the
+    release as a **draft** with the signed but not yet notarized DMG and a note naming the Apple
+    submission. Later, run Actions → **Finish macOS notarization** with the release tag: once Apple
+    has accepted the submission it staples the DMG, checks it with Gatekeeper, replaces it and its
+    `SHA256SUMS` line in the draft and removes the note; while Apple is still reviewing, it says so
+    and stops, so it can be run again. Do not publish a release while the note is there.
+  - Both jobs end with a check that fails the release unless the signatures are valid and from
+    the expected signer.
+- Pull request builds are never signed.
+
 ---
 
 ## Based on

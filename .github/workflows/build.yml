@@ -12,6 +12,10 @@ on:
   pull_request:
   workflow_call:
     inputs:
+      version:
+        description: Version to build (e.g. 2.1.0); empty for 0.0.0-ci.<run number>
+        type: string
+        default: ""
       sign:
         description: Sign the Windows and macOS packages (zflash-release environment)
         type: boolean
@@ -36,6 +40,10 @@ env:
   # Qt >= 6.9.2 is needed on macOS: older releases link the AGL framework,
   # which the Xcode 26 SDK no longer ships.
   QT_VERSION: "6.9.3"
+  # The version comes from the release tag (release workflow); pull request
+  # builds are 0.0.0-ci.<run number>. CMake and create-appimage.sh read it from
+  # IMAGER_VERSION_OVERRIDE instead of `git describe`.
+  IMAGER_VERSION_OVERRIDE: ${{ inputs.version || format('0.0.0-ci.{0}', github.run_number) }}
 
 jobs:
   linux:
@@ -47,14 +55,23 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential g++-12 cmake git file curl libfuse2 \
-            libgnutls28-dev libdrm-dev libgl1-mesa-dev libegl1 libopengl0 \
-            libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
-            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
-            libxcb-shape0 libxcb-xinerama0 libxcb-xfixes0 libxcb-xkb1 \
-            libfontconfig1 libdbus-1-3
+          # liburing-dev is left out on purpose: Ubuntu 22.04's liburing 2.1 is
+          # too old, and the app falls back to its non-io_uring code path.
+          # Retried: the runners sometimes cannot reach the Ubuntu mirrors.
+          for attempt in 1 2 3; do
+            if sudo apt-get update && \
+               sudo apt-get install -y --no-install-recommends \
+                 build-essential cmake ninja-build git pkg-config file \
+                 libgnutls28-dev libudev-dev libdbus-1-dev \
+                 libgl1-mesa-dev libxkbcommon-dev libvulkan-dev \
+                 patchelf desktop-file-utils; then
+              exit 0
+            fi
+            echo "::warning::apt attempt $attempt failed"
+            sleep 30
+          done
+          echo "::error::could not install the build dependencies"
+          exit 1
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
@@ -63,18 +80,17 @@ jobs:
           host: linux
           target: desktop
           arch: linux_gcc_64
+          modules: qtimageformats qtshadertools
           cache: true
 
       - name: Build AppImage
-        env:
-          CC: gcc-12
-          CXX: g++-12
         run: ./create-appimage.sh --arch=x86_64 --qt-root="$QT_ROOT_DIR"
 
       - name: Collect artifact
         run: |
+          ver="$IMAGER_VERSION_OVERRIDE"
           mkdir -p dist
-          mv ZFlash-*-x86_64.AppImage dist/
+          mv "EVE_Imager-${ver}-desktop-x86_64.AppImage" "dist/ZFlash-${ver}-linux-x86_64.AppImage"
           ls -l dist
 
       - uses: actions/upload-artifact@v7
@@ -107,6 +123,7 @@ jobs:
           host: windows
           target: desktop
           arch: win64_mingw
+          modules: qtimageformats qtshadertools
           tools: tools_mingw1310,qt.tools.win64_mingw1310
           cache: true
 
@@ -192,7 +209,8 @@ jobs:
             "-DCMAKE_CXX_COMPILER=$mingw\bin\g++.exe",
             "-DQt6_ROOT=$env:QT_ROOT_DIR",
             "-DMINGW64_ROOT=$mingw",
-            "-DENABLE_INNO_INSTALLER=ON"
+            "-DENABLE_INNO_INSTALLER=ON",
+            "-DIMAGER_VERSION_OVERRIDE=$env:IMAGER_VERSION_OVERRIDE"
           )
           if ($env:SIGN -eq 'true') {
             $cmakeArgs += @(
@@ -211,9 +229,9 @@ jobs:
       - name: Collect artifact
         shell: bash
         run: |
-          ver=$(sed -nE 's/^set\(IMAGER_VERSION_(MAJOR|MINOR|PATCH) ([0-9]+)\)/\2/p' src/CMakeLists.txt | paste -sd. -)
+          ver="$IMAGER_VERSION_OVERRIDE"
           mkdir -p dist
-          mv build/installer/imager-*.exe "dist/ZFlash-${ver}-windows-x64-setup.exe"
+          mv "build/installer/imager-${ver}.exe" "dist/ZFlash-${ver}-windows-x64-setup.exe"
           ls -l dist
 
       - name: Check the signatures
@@ -224,7 +242,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if (-not $env:EXPECTED_PUBLISHER) { throw "WINDOWS_PUBLISHER is not set on the zflash-release environment" }
-          $files = @(Get-ChildItem dist -Filter '*-setup.exe') + @(Get-Item build\deploy\zflash.exe)
+          $files = @(Get-ChildItem dist -Filter '*-setup.exe') + @(Get-Item build\deploy\eve-imager.exe)
           $failed = 0
           foreach ($file in $files) {
             $sig = Get-AuthenticodeSignature -FilePath $file.FullName
@@ -264,6 +282,7 @@ jobs:
           host: mac
           target: desktop
           arch: clang_64
+          modules: qtimageformats qtshadertools
           cache: true
 
       - name: Import the Developer ID certificate
@@ -300,7 +319,8 @@ jobs:
         env:
           IDENTITY: ${{ steps.cert.outputs.identity }}
         run: |
-          args=(-S src -B build -DCMAKE_BUILD_TYPE=MinSizeRel -DQt6_ROOT="$QT_ROOT_DIR")
+          args=(-S src -B build -DCMAKE_BUILD_TYPE=MinSizeRel -DQt6_ROOT="$QT_ROOT_DIR"
+                -DIMAGER_VERSION_OVERRIDE="$IMAGER_VERSION_OVERRIDE")
           if [ "$SIGN" = "true" ]; then
             args+=(-DIMAGER_SIGNED_APP=ON -DIMAGER_SIGNING_IDENTITY="$IDENTITY")
           fi
@@ -310,9 +330,9 @@ jobs:
 
       - name: Collect artifact
         run: |
-          ver=$(sed -nE 's/^set\(IMAGER_VERSION_(MAJOR|MINOR|PATCH) ([0-9]+)\)/\2/p' src/CMakeLists.txt | paste -sd. -)
+          ver="$IMAGER_VERSION_OVERRIDE"
           mkdir -p dist
-          mv "build/ZFlash Imager-${ver}.dmg" "dist/ZFlash-${ver}-macos-universal.dmg"
+          mv "build/EVE-Imager-${ver}.dmg" "dist/ZFlash-${ver}-macos-universal.dmg"
           ls -l dist
 
       - name: Notarize

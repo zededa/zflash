@@ -10,8 +10,8 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag (default v<version from src/CMakeLists.txt>)
-        required: false
+        description: Release tag, vX.Y.Z (the version is taken from it)
+        required: true
         type: string
       draft:
         description: Create the release as a draft
@@ -49,8 +49,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG_INPUT: ${{ inputs.tag }}
         run: |
-          ver=$(sed -nE 's/^set\(IMAGER_VERSION_(MAJOR|MINOR|PATCH) ([0-9]+)\)/\2/p' src/CMakeLists.txt | paste -sd. -)
-          tag="${TAG_INPUT:-v$ver}"
+          tag="$TAG_INPUT"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$tag' is not of the form vX.Y.Z (optionally with a suffix, e.g. v2.1.0-rc1)"
+            exit 1
+          fi
+          ver="${tag#v}"
           echo "Version: $ver, tag: $tag, commit: $GITHUB_SHA"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::Release $tag already exists. Delete it or pick another tag."
@@ -68,6 +72,7 @@ jobs:
       id-token: write
     uses: ./.github/workflows/build.yml
     with:
+      version: ${{ needs.prepare.outputs.version }}
       sign: ${{ inputs.sign }}
     secrets: inherit
 
