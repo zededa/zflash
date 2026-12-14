@@ -467,9 +467,9 @@ int main(int argc, char *argv[])
 
     QGuiApplication app(argc, argv);
 
-    app.setOrganizationName("Raspberry Pi");
-    app.setOrganizationDomain("raspberrypi.com");
-    app.setApplicationName("Raspberry Pi Imager");
+    app.setOrganizationName("Zededa");
+    app.setOrganizationDomain("zededa.com");
+    app.setApplicationName("ZFlash");
     app.setApplicationVersion(ImageWriter::staticVersion());
     {
         const auto source = PlatformQuirks::windowIconSource();
@@ -645,8 +645,6 @@ int main(int argc, char *argv[])
         {"refresh-interval", "OS list refresh base interval (minutes)", "minutes", ""},
         {"refresh-jitter", "OS list refresh jitter (minutes)", "minutes", ""},
         {"enable-language-selection", "Show language selection on startup"},
-        {"disable-telemetry", "Disable telemetry (persist setting)"},
-        {"enable-telemetry", "Use default telemetry setting (clear override)"},
         {"qml-file-dialogs", "Force use of QML file dialogs instead of native dialogs"},
         {"enable-secure-boot", "Force enable secure boot customization step regardless of OS capabilities"},
         // End-to-end privileged helper diagnostic. Installs the helper via
@@ -783,19 +781,6 @@ int main(int argc, char *argv[])
     }
 
     enableLanguageSelection = parser.isSet("enable-language-selection");
-
-    if (parser.isSet("disable-telemetry"))
-    {
-        cerr << "Disabled telemetry" << endl;
-        settings.setValue("telemetry", false);
-        settings.sync();
-    }
-    else if (parser.isSet("enable-telemetry"))
-    {
-        cerr << "Using default telemetry setting" << endl;
-        settings.remove("telemetry");
-        settings.sync();
-    }
 
     if (parser.isSet("qml-file-dialogs"))
     {
