@@ -7,8 +7,8 @@
  */
 
 
-/* Repository URL */
-#define OSLIST_URL                              "https://downloads.raspberrypi.com/os_list_imagingutility_v4.json"
+/* Repository URL: the EVE-OS release list (see eve-releases/README.md) */
+#define OSLIST_URL                              "https://raw.githubusercontent.com/zededa/zflash/refs/heads/zflash/eve-releases/eve-os.json"
 
 /* Custom repository manifest file extension (without leading dot) */
 #define MANIFEST_EXTENSION                      "rpi-imager-manifest"

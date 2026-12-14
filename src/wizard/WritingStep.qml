@@ -863,19 +863,21 @@ WizardStepBase {
         if (cfg.useLocalImage && cfg.eveLocalImagePath.length > 0) {
             root.imageWriter.setSrc("file://" + cfg.eveLocalImagePath)
         } else if (cfg.eveDownloadUrl.length > 0) {
-            // Use the URL and size resolved by EveVersionStep (Phase 2 live releases).
-            // The GitHub asset size is the *download* size. It only equals the size of
+            // Use the URL, sizes and checksum resolved by EveVersionStep from the
+            // EVE-OS release list. The download size is the size of the file. It only equals the size of
             // the image written to the device for uncompressed assets (.raw / .iso).
             // For compressed assets (.raw.zst, legacy .img) the extracted size is
-            // what EveVersionStep read from the file's header (eveImageSize), or 0
+            // the list's extract_size, or what EveVersionStep read from the file's
+            // header if the list has none (eveImageSize), or 0
             // ("unknown") if that was not possible — never the compressed size, which
             // the writer would reject as "not a multiple of 512 bytes". With a known
             // size the writer refuses drives that are too small before touching them
-            // and can show a percentage.
+            // and can show a percentage. The written image is checked against
+            // the list's SHA-256 when it has one.
             var extractSize = cfg.eveIsCompressedImage ? cfg.eveImageSize : cfg.eveDownloadSize
             root.imageWriter.setSrc(cfg.eveDownloadUrl,
                                     cfg.eveDownloadSize, extractSize,
-                                    "", false, "EVE-OS", cfg.selectedOsName)
+                                    cfg.eveImageSha256, false, "EVE-OS", cfg.selectedOsName)
         } else if (cfg.eveVersion.length > 0) {
             // Fallback: construct URL from version/arch/hv/platform
             var assetName = cfg.eveArch + "." + cfg.eveHypervisor + "." + cfg.evePlatform + ".installer.raw"

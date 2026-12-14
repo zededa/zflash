@@ -2,7 +2,7 @@
 
 A graphical tool for writing [LF Edge EVE-OS](https://github.com/lf-edge/eve) installer images to USB drives. Built on top of [Raspberry Pi Imager](https://github.com/raspberrypi/rpi-imager).
 
-EVE Imager downloads EVE-OS releases directly from GitHub, lets you configure device settings (controller, network, WiFi, proxy and more), writes the image to a USB drive, and verifies the result — all in one guided workflow.
+EVE Imager downloads EVE-OS releases listed in the [EVE-OS release list](eve-releases/README.md), lets you configure device settings (controller, network, WiFi, proxy and more), writes the image to a USB drive, and verifies the result — all in one guided workflow.
 
 ![EVE Imager: selecting an EVE-OS release](doc/screenshots/version.png)
 
@@ -10,7 +10,7 @@ EVE Imager downloads EVE-OS releases directly from GitHub, lets you configure de
 
 ## Features
 
-- **Live release browser** — paginates all EVE-OS releases from [lf-edge/eve GitHub releases](https://github.com/lf-edge/eve/releases), showing the newest patch release of each LTS line, newest line first (17.0.x, 16.0.x, 14.5.x, …)
+- **Release browser** — lists the EVE-OS releases from the [EVE-OS release list](eve-releases/README.md) (`eve-os.json`, maintained in this repository and loaded when the app starts), showing the newest patch release of each LTS line, newest line first (17.0.x, 16.0.x, 14.5.x, …)
 - **LTS filter** — shows only releases tagged `X.Y.Z-lts`, and of each LTS line (`X.Y`) only the newest patch; if that newest patch was published without images for an architecture (e.g. arm64) that an older patch of the same line still has, the older patch is listed too; use the _Use local image file_ tab for non-LTS builds
 - **Cascading selection** — choose Version → Architecture → Hypervisor → Platform; only combinations that actually have installer assets are shown
 - **OnLogic FR201** — for arm64/kvm the Platform list also offers _OnLogic FR201_ and _OnLogic FR201 without eMMC_: the generic image with the FR201 boot configuration applied after writing
@@ -21,7 +21,7 @@ EVE Imager downloads EVE-OS releases directly from GitHub, lets you configure de
   - _Advanced_ adds: controller root certificate and onboarding certificate/key, network interfaces (DHCP or static, NTP servers, VLANs, management or not), a proxy found by automatic discovery (WPAD) or a PAC script, the do-not-proxy list, several inspection CA certificates, install / `/persist` / wipe disks, soft serial number, console, auto-reboot, an SSH key for the debug console, and a bootstrap config exported by the controller
 - **Save as a file** — instead of writing to a drive, save the image with your configuration: as a raw image (`.raw`, or compressed `.raw.zst`) to write later, or as the release's installer ISO or network boot archive (`installer-net.tar`) for network (PXE) installation
 - **Local image support** — bypass the GitHub release browser and write an image file you already have instead: `.raw`, `.img`, `.raw.zst` or `.iso`, including one saved earlier with this app
-- **Write + verify** — streams the download directly to the USB device and verifies the written data afterwards; the Write page shows the percentage, the amount written and the current stage
+- **Write + verify** — streams the download directly to the USB device, checks the image against the SHA-256 from the release list, and verifies the written data afterwards; the Write page shows the percentage, the amount written and the current stage
 - **Write again** — after a finished, cancelled or failed write you can write the same image to another drive, or go back and change the selection, without restarting the app
 - **5-step wizard** — Version → Storage → Configuration → Write → Done
 - **Light and dark appearance** — follows the system setting; the button at the top right switches between system, light and dark, and the choice is remembered
@@ -68,7 +68,7 @@ EVE Imager downloads EVE-OS releases directly from GitHub, lets you configure de
 
 ## Usage
 
-1. **Version** — Select an EVE-OS version from the dropdown (loaded live from GitHub, newest first). Only LTS releases are shown (tags ending in `-lts`, e.g. `17.0.1-lts`), one entry per LTS line. Choose architecture, hypervisor, and platform; the page then shows the file that will be downloaded and how large a drive it needs. For arm64 with the kvm hypervisor the Platform list also has _OnLogic FR201_ and _OnLogic FR201 without eMMC_ (see [OnLogic FR201](#onlogic-fr201-platform-list-arm64kvm)). Going back to this page later keeps what you chose. Or switch to the _Use local image file_ tab to pick a `.raw`, `.img`, `.raw.zst` or `.iso` file you already have (useful for non-LTS builds, and for an image you saved earlier).
+1. **Version** — Select an EVE-OS version from the dropdown (from the EVE-OS release list, newest first). Only LTS releases are shown (tags ending in `-lts`, e.g. `17.0.1-lts`), one entry per LTS line. Choose architecture, hypervisor, and platform; the page then shows the file that will be downloaded and how large a drive it needs. For arm64 with the kvm hypervisor the Platform list also has _OnLogic FR201_ and _OnLogic FR201 without eMMC_ (see [OnLogic FR201](#onlogic-fr201-platform-list-arm64kvm)). Going back to this page later keeps what you chose. Or switch to the _Use local image file_ tab to pick a `.raw`, `.img`, `.raw.zst` or `.iso` file you already have (useful for non-LTS builds, and for an image you saved earlier).
 
 2. **Storage** — Select the target USB drive. Drives that are too small for the image, or read-only, are marked and cannot be selected. System drives are hidden unless you untick _Exclude system drives_. Double-check the device name and size before continuing: everything on the drive will be erased.
 
@@ -206,7 +206,7 @@ Choosing _OnLogic FR201_ as the platform downloads the generic arm64 image and, 
 
 ```
 src/
-├── evereleasefetcher.{h,cpp}     # GitHub Releases API client
+├── evereleasefetcher.{h,cpp}     # Loads the EVE-OS release list (eve-releases/eve-os.json)
 ├── eveconfigurator.{h,cpp}       # Writes the configuration: CONFIG partition, or config.img in an ISO / net tar
 ├── devicewrapperfatpartition.*   # FAT12/16/32 partition read/write
 ├── imagewriter.{h,cpp}           # Core download + write engine

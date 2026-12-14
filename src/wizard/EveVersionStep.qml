@@ -4,7 +4,8 @@
  *
  * Step 0 — EVE OS version / image selection.
  *
- * Phase 2: live GitHub releases via EveReleaseFetcher with cascading combos.
+ * Releases come from the EVE-OS release list (eve-os.json) via
+ * EveReleaseFetcher, shown as cascading combos.
  */
 
 pragma ComponentBehavior: Bound
@@ -205,10 +206,12 @@ WizardStepBase {
         root.wizardContainer.eveIsoSize      = hasOtherIso ? releaseFetcher.isoDownloadSize(v, a, h, p) : 0
         root.wizardContainer.eveNetTarUrl    = hasAll ? releaseFetcher.netTarDownloadUrl(v, a, h, p) : ""
         root.wizardContainer.eveNetTarSize   = hasAll ? releaseFetcher.netTarDownloadSize(v, a, h, p) : 0
+        root.wizardContainer.eveImageSha256  = hasAll ? releaseFetcher.imageSha256(v, a, h, p) : ""
         // Size the image takes on the drive. For uncompressed assets that is
-        // the download size. For compressed ones it has to be read from the
-        // file itself: use the value if we already have it and (re)start the
-        // lookup otherwise - onImageSizeKnown fills it in when it arrives.
+        // the download size. For compressed ones the release list normally
+        // gives it; if not, it is read from the file itself: use the value if
+        // we already have it and (re)start the lookup otherwise -
+        // onImageSizeKnown fills it in when it arrives.
         if (!hasAll) {
             root.wizardContainer.eveImageSize = 0
         } else if (root.wizardContainer.eveIsCompressedImage) {
@@ -595,6 +598,7 @@ WizardStepBase {
             root.wizardContainer.eveIsoSize = 0
             root.wizardContainer.eveNetTarUrl = ""
             root.wizardContainer.eveNetTarSize = 0
+            root.wizardContainer.eveImageSha256 = ""
             root.wizardContainer.eveIsIsoImage = root.wizardContainer.eveLocalImagePath.toLowerCase().endsWith(".iso")
             root.wizardContainer.selectedOsName  = root.wizardContainer.eveLocalImagePath.length > 0
                 ? qsTr("Local image: %1").arg(root.wizardContainer.eveLocalImagePath.split("/").pop())
