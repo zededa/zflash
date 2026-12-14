@@ -133,11 +133,12 @@ class LinuxFileOperations : public FileOperations {
   std::uint64_t next_write_id_;
   mutable std::mutex pending_mutex_;
 
-  // The thread that submits the io_uring writes. io_uring's completion queue
-  // has a single consumer, so this is the only thread PollAsyncCompletions()
-  // reaps for; calls from any other thread stay no-ops. Recorded on every
-  // submission, and read from other threads, hence atomic.
-  std::atomic<std::thread::id> cq_owner_thread_{};
+  // io_uring's submission queue has no locking of its own, and liburing's
+  // io_uring_get_sqe()/io_uring_submit() must not run on two threads at once.
+  // Writes are submitted by the extract thread, while cancellation can come
+  // from the GUI thread (DownloadThread::cancelDownload) or the watchdog, so
+  // every SQ access takes this lock. Lock order: sq_mutex_, then pending_mutex_.
+  std::mutex sq_mutex_;
   
   // Note: write_latency_stats_ is inherited from FileOperations base class
 
@@ -147,6 +148,7 @@ class LinuxFileOperations : public FileOperations {
   bool InitIOUring();
   void CleanupIOUring();
   void ProcessCompletions(bool wait);
+  bool SubmitCancels(bool block);
   FileError AttemptSyncFallback() override;
   bool DrainAndSwitchToSync(int timeoutSeconds) override;
 };

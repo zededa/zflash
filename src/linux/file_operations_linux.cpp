@@ -717,12 +717,20 @@ FileError LinuxFileOperations::AsyncWriteSequential(const std::uint8_t* data, st
     ProcessCompletions(true);
   }
   
-  // Get a submission queue entry
+  // Get a submission queue entry. Hold sq_mutex_ from here until the write
+  // is submitted, so a concurrent CancelAsyncIO() cannot take the same SQE.
+  std::unique_lock<std::mutex> sq_lock(sq_mutex_);
   struct io_uring_sqe* sqe = io_uring_get_sqe(ring_);
   if (sqe == nullptr) {
     // SQ full, flush and retry
     io_uring_submit(ring_);
+    sq_lock.unlock();
     ProcessCompletions(true);
+    sq_lock.lock();
+    if (cancelled_.load()) {
+      if (callback) callback(FileError::kCancelled, 0);
+      return FileError::kCancelled;
+    }
     sqe = io_uring_get_sqe(ring_);
     if (sqe == nullptr) {
       Log("io_uring: failed to get SQE even after flush");
@@ -807,32 +815,58 @@ void LinuxFileOperations::CancelAsyncIO() {
 #ifdef HAVE_LIBURING
   // Set cancellation flag first
   cancelled_.store(true);
-  
+
+  // CancelAsyncIO may be called from any thread (e.g. the GUI thread via
+  // cancelDownload). Do not wait for the SQ lock there: the extract thread can
+  // hold it inside io_uring_submit() while a slow drive is busy. If the lock is
+  // taken, the flag is enough; the extract thread sees it and submits the
+  // cancel requests itself from WaitForPendingWrites().
+  SubmitCancels(false);
+
+  // Note: we do NOT call ProcessCompletions here. The extract thread is the
+  // sole CQ consumer. The cancelled_ flag will cause the extract thread to
+  // exit its write loop, and WaitForPendingWrites will drain the
+  // -ECANCELED completions.
+#endif
+}
+
+#ifdef HAVE_LIBURING
+// Submit a cancel request for every write still in flight. Returns false if
+// block is false and another thread holds the SQ lock (nothing submitted).
+bool LinuxFileOperations::SubmitCancels(bool block) {
   if (!io_uring_available_ || ring_ == nullptr) {
-    return;
+    return true;
   }
-  
-  // Cancel all pending I/O operations
-  // We submit a cancel request for each pending write
+
+  std::unique_lock<std::mutex> sq_lock(sq_mutex_, std::defer_lock);
+  if (block) {
+    sq_lock.lock();
+  } else if (!sq_lock.try_lock()) {
+    return false;
+  }
+
   {
     std::lock_guard<std::mutex> lock(pending_mutex_);
     for (const auto& [write_id, pending] : pending_callbacks_) {
       struct io_uring_sqe* sqe = io_uring_get_sqe(ring_);
-      if (sqe != nullptr) {
-        io_uring_prep_cancel64(sqe, write_id, 0);
-        io_uring_sqe_set_data64(sqe, 0);  // No callback for cancel operations
+      if (sqe == nullptr) {
+        // SQ full: send what we have and continue with the freed entries.
+        io_uring_submit(ring_);
+        sqe = io_uring_get_sqe(ring_);
+        if (sqe == nullptr) {
+          break;
+        }
       }
+      io_uring_prep_cancel64(sqe, write_id, 0);
+      io_uring_sqe_set_data64(sqe, 0);  // No callback for cancel operations
     }
   }
   io_uring_submit(ring_);
-
-  // Note: we do NOT call ProcessCompletions here. CancelAsyncIO may be
-  // called from any thread (e.g. main thread via cancelDownload), but the
-  // extract thread is the sole CQ consumer. The cancelled_ flag will cause
-  // the extract thread to exit its write loop, and WaitForPendingWrites
-  // will drain the -ECANCELED completions.
-#endif
+  return true;
 }
+#else
+bool LinuxFileOperations::SubmitCancels(bool) { return true; }
+#endif
 
 FileError LinuxFileOperations::WaitForPendingWrites() {
 #ifdef HAVE_LIBURING
@@ -849,10 +883,12 @@ FileError LinuxFileOperations::WaitForPendingWrites() {
   auto startTime = std::chrono::steady_clock::now();
   int lastLogSecond = 0;
   
+  bool cancels_submitted = false;
   while (pending_writes_.load() > 0) {
-    // Check cancellation
-    if (cancelled_.load()) {
-      CancelAsyncIO();
+    // On cancellation, ask the kernel once to cancel what is still in flight.
+    // (Repeating it every 100ms only queues more cancel requests.)
+    if (cancelled_.load() && !cancels_submitted) {
+      cancels_submitted = SubmitCancels(true);
     }
     
     ProcessCompletions(true);
