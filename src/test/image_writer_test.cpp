@@ -11845,39 +11845,26 @@ TEST_CASE("A card is ejected after writing unless told otherwise",
     forgetSetting(QStringLiteral("eject"));
 }
 
-TEST_CASE("The build's telemetry and update-check defaults are what is used",
+TEST_CASE("The build's update-check default is what is used",
           "[imagewriter][settings][defaults]")
 {
-    // Both are decided at build time -- ENABLE_TELEMETRY and
-    // ENABLE_CHECK_VERSION -- and a distribution packaging Imager may turn
-    // either off. Reading the key without its default would answer false
-    // whatever the build said.
-    //
-    // These assertions distinguish the two only in a build where the default
-    // is true, which is the default configuration and this one.
-    forgetSetting(QStringLiteral("telemetry"));
+    // Decided at build time (ENABLE_CHECK_VERSION), and a distribution
+    // packaging Imager may turn it off. Reading the key without its default
+    // would answer false whatever the build said. (ZFlash has no telemetry.)
     forgetSetting(QStringLiteral("check_version"));
     ImageWriter w(nullptr);
 
-    CHECK(w.getBoolSetting(QStringLiteral("telemetry")) == TELEMETRY_ENABLED_DEFAULT);
     CHECK(w.getBoolSetting(QStringLiteral("check_version")) == CHECK_VERSION_DEFAULT);
 }
 
-TEST_CASE("Turning telemetry off keeps it off", "[imagewriter][settings][defaults]")
+TEST_CASE("Turning the update check off keeps it off", "[imagewriter][settings][defaults]")
 {
-    // The direction that matters. A default of true that overrode the stored
-    // value would keep reporting for somebody who had explicitly said not to.
-    forgetSetting(QStringLiteral("telemetry"));
+    forgetSetting(QStringLiteral("check_version"));
     ImageWriter w(nullptr);
-    REQUIRE(w.getBoolSetting(QStringLiteral("telemetry")) == TELEMETRY_ENABLED_DEFAULT);
-
-    w.setSetting(QStringLiteral("telemetry"), false);
-    CHECK_FALSE(w.getBoolSetting(QStringLiteral("telemetry")));
 
     w.setSetting(QStringLiteral("check_version"), false);
     CHECK_FALSE(w.getBoolSetting(QStringLiteral("check_version")));
 
-    forgetSetting(QStringLiteral("telemetry"));
     forgetSetting(QStringLiteral("check_version"));
 }
 
@@ -16234,8 +16221,6 @@ TEST_CASE("What a fastboot flash reports reaches the interface and the report",
     CHECK(report.contains(QStringLiteral("via usb")));
 }
 
-#include "downloadstatstelemetry.h"
-
 // ══════════════════════════════════════════════════════════════
 // Starting a second write in the same session
 //
@@ -16342,57 +16327,6 @@ void settle(ImageWriter &w, int budgetMs = 20000)
 }
 
 } // namespace
-
-TEST_CASE("The download counter goes where it is pointed, or nowhere",
-          "[imagewriter][telemetry]")
-{
-    // The counter is gated on the user being on the default OS list, which
-    // is exactly what a test looks like -- which is how every write in this
-    // suite came to post one to the production endpoint. The endpoint is
-    // now read from the environment, and set-but-empty means do not report.
-    //
-    // Both directions are pinned here, because the interesting failure is
-    // the silent one: an override that is read but ignored looks identical
-    // to a working one from inside the test that set it.
-    WriteFixture fx;
-
-    SECTION("asked for silence, it reports nothing") {
-        // "off", not empty: qputenv with an empty value deletes the variable on
-        // Windows, so the case could not set up the state it was testing and
-        // the writer fell through to the production endpoint.
-        qputenv("RPI_IMAGER_TELEMETRY_URL", QByteArray("off"));
-        ImageWriter w(nullptr);
-        w.setVerifyEnabled(false);
-        w.setSrc(QUrl(QStringLiteral("https://example.invalid/os.img")), 0,
-                 WriteFixture::kSize);
-        w.setDst(fx.target(), WriteFixture::kSize);
-
-        w.startWrite();
-        CHECK(w.findChild<DownloadStatsTelemetry *>() == nullptr);
-        w.cancelWrite();
-        settle(w);
-    }
-
-    SECTION("pointed somewhere, it reports there") {
-        qputenv("RPI_IMAGER_TELEMETRY_URL", QByteArray("http://127.0.0.1:1/downloads"));
-        ImageWriter w(nullptr);
-        w.setVerifyEnabled(false);
-        w.setSrc(QUrl(QStringLiteral("https://example.invalid/os.img")), 0,
-                 WriteFixture::kSize);
-        w.setDst(fx.target(), WriteFixture::kSize);
-
-        w.startWrite();
-        // Port 1, so nothing is listening and the post fails -- which the
-        // counter is meant to survive. What is pinned is that it was
-        // dispatched at all.
-        CHECK(w.findChild<DownloadStatsTelemetry *>() != nullptr);
-        w.cancelWrite();
-        settle(w);
-    }
-
-    // Back to silence for everything after this.
-    qputenv("RPI_IMAGER_TELEMETRY_URL", QByteArray("off"));
-}
 
 #include "connect_device_registrar.h"
 

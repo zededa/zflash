@@ -5,6 +5,8 @@
 
 #include "downloadthread.h"
 #include "eveconfigurator.h"
+
+#include <QCoreApplication>
 #include "aligned_buffer.h"
 #include <algorithm>
 #include <cstring>
@@ -177,11 +179,15 @@ DownloadThread::~DownloadThread()
     _cancelled = true;
     wait();
     
-    // Wait for any pending hash computation to complete before destroying
-    if (_hasPendingHash) {
-        _pendingHashFuture.waitForFinished();
-        _hasPendingHash = false;
-    }
+    // Wait for any pending hash computation unconditionally, rather than
+    // asking a flag. The future is assigned before _hasPendingHash is set,
+    // so a destructor landing between the two skipped the wait and left a
+    // pooled task running against a destroyed object -- which is what
+    // ThreadSanitizer reports as a race on this object's QWaitCondition,
+    // torn down while a QThreadPool thread still holds it. Waiting on a
+    // future that never ran returns at once, so there is nothing to gate.
+    _pendingHashFuture.waitForFinished();
+    _hasPendingHash = false;
 
     // Covers the app being closed while an image file is being saved
     discardIncompleteImageFile();
@@ -2559,6 +2565,224 @@ void DownloadThread::_writeComplete()
     }
     emit writeOutcome(_verified, ejected);
     emit success();
+}
+
+void DownloadThread::_performEject()
+{
+    // Give the filesystem a moment to settle before ejecting
+    QThread::msleep(500);
+
+    // Use canonical device path for eject (e.g., /dev/disk on macOS, not rdisk)
+    QString ejectPath = PlatformQuirks::getEjectDevicePath(_filename);
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    // Through the PAL: dismounting needs the privileges the client no longer
+    // has. Without a helper, LocalShimBackend calls PlatformQuirks::ejectDisk.
+    const auto ejected = rpi_imager::getProcessPrivilegedWriter().eject(ejectPath.toStdString());
+    if (!ejected.ok)
+        qDebug() << "Eject failed:" << QString::fromStdString(ejected.error.detail());
+    const bool succeeded = ejected.ok;
+#else
+    PlatformQuirks::DiskResult result = PlatformQuirks::ejectDisk(ejectPath);
+
+    const bool succeeded = (result == PlatformQuirks::DiskResult::Success);
+#endif
+
+    qDebug() << "Background eject finished for" << ejectPath << "succeeded:" << succeeded;
+    emit ejectFinished(succeeded);
+}
+
+namespace {
+/* Hash through the platform abstraction (CommonCrypto / GnuTLS / CNG) rather
+   than QCryptographicHash, as the rest of the write path does. */
+QByteArray customisationDigest(const QByteArray &contents)
+{
+    AcceleratedCryptographicHash hash(OSLIST_HASH_ALGORITHM);
+    hash.addData(contents);
+    return hash.result();
+}
+} // namespace
+
+/* Re-read the customisation files from the media and compare them against what
+ * we wrote. The whole-image _verify() pass runs *before* customisation, so
+ * without this the customisation writes are the only part of the card nothing
+ * ever checks -- and a card that quietly drops them produces a successful-looking
+ * write that simply won't accept SSH on first boot.
+ *
+ * Correctness depends on defeating three layers of cache:
+ *   1. DeviceWrapper::_blockcache never evicts on sync(), so reading back
+ *      through the same DeviceWrapper would compare our own buffer against
+ *      itself and always pass. We therefore build a *fresh* wrapper here,
+ *      whose cache starts empty.
+ *   2. The OS page cache: bypassed by direct I/O -- O_DIRECT on Linux,
+ *      F_NOCACHE on macOS, FILE_FLAG_NO_BUFFERING on Windows -- which is
+ *      normally already active for block devices but can have fallen back to
+ *      buffered at open time, so we re-assert it below and record whether it
+ *      actually took.
+ *   3. The card's or USB bridge's own write cache we cannot defeat. A device
+ *      that serves writes back out of DRAM it never committed will still pass
+ *      this check -- as it already passes _verify() for the same reason. This
+ *      catches the visible failures (dropped writes, truncation, bad geometry),
+ *      not a determined counterfeit.
+ *
+ * Note the asymmetry that makes this safe to ship: a cache we failed to defeat
+ * can only ever return the data we wrote, so caching can produce a false *pass*
+ * but never a false *failure*. A reported mismatch is therefore always real
+ * evidence of a problem, which is why it is safe to hard-fail on one.
+ */
+bool DownloadThread::_verifyCustomisation()
+{
+    if (_customisationDigests.isEmpty())
+        return true;
+
+    emit preparationStatusUpdate(tr("Verifying OS customisation..."));
+    QElapsedTimer verifyTimer;
+    verifyTimer.start();
+
+    /* DeviceWrapper reads in 4 KiB blocks, one seek + read syscall each, and with
+     * direct I/O none of it is cached. That is nothing for the customisation
+     * files themselves (kilobytes) but boot.img is tens of megabytes, i.e.
+     * thousands of syscalls added to every secure-boot write. So content-check
+     * large files only when the user already opted into the cost of a read-back
+     * by enabling verification; always content-check the small ones, whose whole
+     * purpose is the customisation that would otherwise fail silently. Size is
+     * checked for everything either way, since it needs no file read. */
+    constexpr qint64 kAlwaysVerifyMaxBytes = 1024 * 1024;
+
+    QStringList missing, mismatched, sizeMismatched, notContentChecked;
+
+    /* Make sure we are reading the media and not a cache. Direct I/O is normally
+       already on for block devices, in which case this is a no-op; it can have
+       fallen back to buffered at open time, though, so ask for it explicitly.
+       (SetDirectIOEnabled returns success immediately when already in the
+       requested state, so the common path costs nothing. On Windows a real
+       change reopens the handle -- acceptable here because everything is already
+       flushed and synced, and a lost handle only downgrades this check to
+       "not checked".) */
+    bool cacheBypassed = _file->IsDirectIOEnabled();
+    if (!cacheBypassed)
+    {
+        cacheBypassed = _file->SetDirectIOEnabled(true) == rpi_imager::FileError::kSuccess
+                        && _file->IsDirectIOEnabled();
+        qDebug() << "DownloadThread: direct I/O was off before customisation read-back; now"
+                 << (cacheBypassed ? "enabled" : "still off");
+    }
+
+    /* Belt and braces: drop any clean pages the OS may still be holding for this
+       range. Effective on Linux (fadvise DONTNEED); a flush-only no-op on
+       Windows. Everything was synced above, so no dirty pages should remain. */
+    _file->PrepareForSequentialRead(0, _bytesWritten.load());
+
+    try
+    {
+        DeviceWrapper dw(_file.get());
+        DeviceWrapperFatPartition *fat = dw.fatPartition(1);
+        if (!fat)
+            throw std::runtime_error("boot partition not found");
+
+        for (auto it = _customisationDigests.constBegin(); it != _customisationDigests.constEnd(); ++it)
+        {
+            if (_cancelled)
+                return true;
+
+            if (!fat->fileExists(it.key()))
+            {
+                missing << it.key();
+                continue;
+            }
+
+            if (it.value().size > kAlwaysVerifyMaxBytes && !_verifyEnabled)
+            {
+                /* Skipping the content read is the whole point of this branch,
+                   but the length is in the directory entry, so checking it
+                   costs one seek rather than a block-by-block read of the
+                   file. Worth doing: for a secure-boot write the large file is
+                   the signed bootloader payload, and a short one leaves a
+                   board that will not boot. */
+                const qint64 recorded = fat->fileSize(it.key());
+                if (recorded >= 0 && recorded != it.value().size)
+                    sizeMismatched << it.key();
+                else
+                    notContentChecked << it.key();
+                continue;
+            }
+
+            const QByteArray actual = fat->readFile(it.key());
+            if (actual.size() != it.value().size)
+                sizeMismatched << it.key();
+            else if (customisationDigest(actual) != it.value().digest)
+                mismatched << it.key();
+        }
+
+        /* Read-only use never marks a block dirty, so the destructor's sync()
+           is a no-op and cannot write anything back. */
+    }
+    catch (std::runtime_error &err)
+    {
+        /* We could not perform the check at all (unreadable or unexpected
+           partition layout). That is not evidence the customisation is bad, so
+           warn and let the write stand rather than failing a good card. */
+        qDebug() << "DownloadThread: could not verify customisation:" << err.what();
+        emit eventCustomisationVerify(static_cast<quint32>(verifyTimer.elapsed()), false,
+                                      QString("%1 files; not checked: %2")
+                                          .arg(_customisationDigests.size()).arg(err.what()));
+        return true;
+    }
+
+    /* Never report full coverage when some files were only size-checked, and
+       always record whether the read actually bypassed the OS cache -- a pass is
+       only as strong as the cache bypass, whereas a failure is trustworthy
+       either way (see the asymmetry noted above). */
+    const QString coverage = QString("%1 files; content-checked: %2; cache-bypassed: %3")
+        .arg(_customisationDigests.size())
+        .arg(_customisationDigests.size() - notContentChecked.size())
+        .arg(cacheBypassed ? "yes" : "no");
+
+    if (missing.isEmpty() && mismatched.isEmpty() && sizeMismatched.isEmpty())
+    {
+        qDebug() << "DownloadThread: customisation verified;" << coverage
+                 << (notContentChecked.isEmpty() ? "" : "size-only: " + notContentChecked.join(","));
+        emit eventCustomisationVerify(static_cast<quint32>(verifyTimer.elapsed()), true, coverage);
+        return true;
+    }
+
+    QStringList affected = missing + sizeMismatched + mismatched;
+    affected.sort();
+    qDebug() << "DownloadThread: customisation verification FAILED - missing:" << missing
+             << "truncated:" << sizeMismatched << "corrupted:" << mismatched;
+    emit eventCustomisationVerify(static_cast<quint32>(verifyTimer.elapsed()), false,
+                                  QString("%1; missing: %2; truncated: %3; corrupted: %4")
+                                      .arg(coverage, missing.join(","),
+                                           sizeMismatched.join(","), mismatched.join(",")));
+
+    /* Route through _onDownloadError() like every other failure in
+       _writeComplete(): it marks the write cancelled, drops the device handle and
+       refreshes the OS disk view. We have just rewritten the partition table, so
+       on Windows skipping that refresh can leave the drive with no letter. */
+    DownloadThread::_onDownloadError(
+        tr("The OS customisation settings were not stored correctly on the device. "
+           "The following files are missing or damaged: %1.\n\n"
+           "The device accepted the data but did not keep it, which usually means the "
+           "SD card or USB adapter is failing or counterfeit. The image itself was "
+           "written correctly, but the device would not have applied your settings on "
+           "first boot (so you would not have been able to connect to it). Try a "
+           "different card or card reader.").arg(affected.join(", ")));
+    return false;
+}
+
+// Calculate and emit verification read throughput periodically
+void DownloadThread::_emitVerifyThroughput()
+{
+    qint64 elapsed = _verifyThroughputTimer.elapsed();
+    if (elapsed < 500)
+        return;
+    qint64 bytesDelta = _lastVerifyNow.load() - _verifyThroughputBytes;
+    quint32 throughputKBps = 0;
+    if (bytesDelta > 0) {
+        throughputKBps = static_cast<quint32>((bytesDelta * 1000) / (elapsed * 1024));
+    }
+    _verifyThroughputBytes = _lastVerifyNow.load();
+    _verifyThroughputTimer.restart();
+    emit bottleneckStateChanged(BottleneckState::Verifying, throughputKBps);
 }
 
 bool DownloadThread::_verify()

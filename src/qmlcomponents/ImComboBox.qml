@@ -7,13 +7,24 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Material
 import QtQuick.Window
 
 import RpiImager
 
 ComboBox {
     id: root
+    
+    // Access imageWriter from parent context
+    property var imageWriter: {
+        var item = parent;
+        while (item) {
+            if (item.imageWriter !== undefined) {
+                return item.imageWriter;
+            }
+            item = item.parent;
+        }
+        return null;
+    }
     
     font.family: Style.fontFamily
     font.pointSize: Style.fontSizeInput
@@ -22,31 +33,9 @@ ComboBox {
     activeFocusOnTab: true
     focusPolicy: Qt.TabFocus
     
-    // What this control is for, which the label beside it carries. A label
-    // is not associated with the control in any way an assistive technology
-    // can follow, so nothing of it is read out when focus arrives: without
-    // this the announcement was the value alone -- "English", never
-    // "Language, English". Pass the label's own text and let the colon be
-    // dealt with below, so the wording stays one translatable string.
-    property string accessiblePurpose: ""
-
-    readonly property string _purposeWithoutColon: {
-        var t = accessiblePurpose.trim()
-        // Several languages end the label with their own punctuation, so
-        // trim by character rather than by looking for ":".
-        while (t.length > 0 && ":：﹕︓ 	".indexOf(t.charAt(t.length - 1)) >= 0)
-            t = t.substring(0, t.length - 1)
-        return t
-    }
-
     // Accessibility properties
     Accessible.role: Accessible.ComboBox
-    // Purpose first, then value: the order a screen reader user needs them
-    // in, and the comma is where it pauses. Translatable as a whole, because
-    // that order is not the same in every language.
-    Accessible.name: _purposeWithoutColon.length > 0
-                     ? qsTr("%1, %2").arg(_purposeWithoutColon).arg(currentText)
-                     : currentText
+    Accessible.name: currentText
     Accessible.description: indicateError ? "Error: Invalid selection" : ""
     Accessible.editable: editable
     Accessible.focused: activeFocus
@@ -107,13 +96,6 @@ ComboBox {
     ListModel {
         id: filteredModel
     }
-
-    // How many entries are currently passing the type-to-search filter.
-    // The model itself stays private -- this makes the result of a search
-    // observable from outside the box, which is otherwise only visible by
-    // looking at the popup.
-    readonly property int filteredCount: filteredModel.count
-
     
     function wordBoundaryMatch(text, search) {
         var textLower = text.toLowerCase()
@@ -121,11 +103,7 @@ ComboBox {
         while (pos <= textLower.length - search.length) {
             var idx = textLower.indexOf(search, pos)
             if (idx === -1) return false
-            // Underscore counts as a word boundary: the IANA names spell
-            // spaces that way, so without it someone in New York typing
-            // "york" is told there are no matches. 65 zones are affected --
-            // Los_Angeles, Hong_Kong, Sao_Paulo, Mexico_City among them.
-            if (idx === 0 || /[\s,_()/]/.test(textLower.charAt(idx - 1)))
+            if (idx === 0 || /[\s,()/]/.test(textLower.charAt(idx - 1)))
                 return true
             pos = idx + 1
         }
@@ -283,7 +261,6 @@ ComboBox {
                 z: 1
                 
                 Text {
-                    textFormat: Text.PlainText
                     anchors.left: parent.left
                     anchors.leftMargin: Style.spacingTiny
                     anchors.verticalCenter: parent.verticalCenter
@@ -294,7 +271,6 @@ ComboBox {
                 }
                 
                 Text {
-                    textFormat: Text.PlainText
                     anchors.right: parent.right
                     anchors.rightMargin: Style.spacingTiny
                     anchors.verticalCenter: parent.verticalCenter
@@ -307,7 +283,6 @@ ComboBox {
             
             ListView {
                 id: dropdownList
-                objectName: "comboDropdownList"
                 clip: true
                 anchors.top: searchIndicator.visible ? searchIndicator.bottom : parent.top
                 anchors.left: parent.left
@@ -315,12 +290,11 @@ ComboBox {
                 anchors.bottom: parent.bottom
                 model: filteredModel
                 boundsBehavior: Flickable.StopAtBounds
-                Accessible.name: root._purposeWithoutColon
             
             focus: popupComponent.visible
             interactive: true
-            flickDeceleration: PlatformHelper.prefersReducedMotion ? 100000 : 3000
-            maximumFlickVelocity: PlatformHelper.prefersReducedMotion ? 0 : 2500
+            flickDeceleration: 3000
+            maximumFlickVelocity: 2500
             
             preferredHighlightBegin: 0
             preferredHighlightEnd: height
@@ -383,9 +357,6 @@ ComboBox {
                 }
                 
                 highlighted: dropdownList.currentIndex === filterDelegate.index
-                // The custom contentItem leaves `text` unset, which is where the
-                // accessible name would otherwise come from.
-                Accessible.name: filterDelegate.displayText
                 
                 onClicked: {
                     root.selectFilteredItem(filterDelegate.index)
@@ -461,9 +432,7 @@ ComboBox {
                 antialiasing: true
                 
                 anchors.margins: 2
-                // Unconditional: SelectionListView.qml records why the
-                // conditional form fed back into the layout.
-                anchors.rightMargin: 2 + Style.scrollBarWidth
+                anchors.rightMargin: 2 + (dropdownList.contentHeight > dropdownList.height ? Style.scrollBarWidth : 0)
             }
             
             ScrollBar.vertical: ImScrollBar {
@@ -476,7 +445,7 @@ ComboBox {
                 id: listScrollAnimation
                 target: dropdownList
                 property: "contentY"
-                duration: PlatformHelper.prefersReducedMotion ? 0 : 150
+                duration: 150
                 easing.type: Easing.OutCubic
             }
             

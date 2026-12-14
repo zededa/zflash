@@ -4,8 +4,6 @@
  */
 pragma ComponentBehavior: Bound
 
-pragma ComponentBehavior: Bound
-
 import QtQuick
 import QtQuick.Window
 import QtQuick.Controls
@@ -22,7 +20,7 @@ ApplicationWindow {
     id: window
     visible: true
 
-    required property ImageWriter imageWriter
+    required property var imageWriter
 
     // Extend both panes under the native Mac window buttons.
     readonly property bool unifiedTitleBar: Qt.platform.pluginName === "cocoa" && !imageWriter.isEmbeddedMode()
@@ -52,10 +50,10 @@ ApplicationWindow {
     Material.foreground: Style.text
 
     // Track custom repo host for title display
-    property string customRepoHost: ImageWriterSingleton.customRepoHost()
+    property string customRepoHost: imageWriter.customRepoHost()
     
     // Track offline state for title display (derived from whether OS list data is available)
-    property bool isOffline: ImageWriterSingleton.isOsListUnavailable
+    property bool isOffline: imageWriter.isOsListUnavailable
     
     title: {
         var baseTitle = qsTr("ZFlash %1").arg(imageWriter.constantVersion())
@@ -98,9 +96,9 @@ ApplicationWindow {
         sequence: "Ctrl+Shift+P"
         context: Qt.ApplicationShortcut
         onActivated: {
-            if (ImageWriterSingleton.hasPerformanceData()) {
+            if (imageWriter.hasPerformanceData()) {
                 console.log("Exporting performance data...")
-                ImageWriterSingleton.exportPerformanceData()
+                imageWriter.exportPerformanceData()
             } else {
                 console.log("No performance data available to export")
             }
@@ -113,9 +111,8 @@ ApplicationWindow {
         context: Qt.ApplicationShortcut
         onActivated: {
             console.log("Opening debug options dialog...")
-            debugOptionsLoader.active = true
-            debugOptionsLoader.item.initialize()
-            debugOptionsLoader.item.open()
+            debugOptionsDialog.initialize()
+            debugOptionsDialog.open()
         }
     }
 
@@ -148,8 +145,9 @@ ApplicationWindow {
 
         WizardContainer {
             id: wizardContainer
-            objectName: "mainWizardContainer"
             anchors.fill: parent
+            imageWriter: window.imageWriter
+            optionsPopup: appOptionsDialog
             overlayRootRef: overlayRoot
             onWizardCompleted: {
                 // Reset to start of wizard
@@ -178,10 +176,7 @@ ApplicationWindow {
     // Modern error dialog (replaces legacy MsgPopup for error/info cases)
     BaseDialog {
         id: errorDialog
-        // Named so a test can reach it: every failure the writer reports is
-        // put in front of the user through this one dialog, and a Popup is
-        // not an Item child, so an id is not enough to find it from outside.
-        objectName: "errorDialog"
+        imageWriter: window.imageWriter
         parent: overlayRoot
         anchors.centerIn: parent
 
@@ -197,7 +192,7 @@ ApplicationWindow {
         Component.onCompleted: {
             registerFocusGroup("content", function(){ 
                 // Only include text elements when screen reader is active (otherwise they're not focusable)
-                if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
+                if (errorDialog.imageWriter && errorDialog.imageWriter.isScreenReaderActive()) {
                     return [errorTitle, errorMessage]
                 }
                 return []
@@ -208,7 +203,7 @@ ApplicationWindow {
         }
 
         // Dialog content
-        FocusableHeading {
+        Text {
             id: errorTitle
             text: errorDialog.titleText
             font.pointSize: Style.fontSizeHeading
@@ -216,20 +211,27 @@ ApplicationWindow {
             font.weight: Style.fontWeightSemiBold
             color: Style.formLabelColor
             Layout.fillWidth: true
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
+            Accessible.focusable: errorDialog.imageWriter ? errorDialog.imageWriter.isScreenReaderActive() : false
+            focusPolicy: (errorDialog.imageWriter && errorDialog.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
+            activeFocusOnTab: errorDialog.imageWriter ? errorDialog.imageWriter.isScreenReaderActive() : false
         }
 
-        FocusableText {
+        Text {
             id: errorMessage
-            // StyledText folds "\n" into a space, running the bullet lists
-            // in the C++ messages together.
-            text: errorDialog.message.replace(/\n/g, "<br>")
+            text: errorDialog.message
             textFormat: Text.StyledText
             wrapMode: Text.WordWrap
             font.pointSize: Style.fontSizeDescription
             font.family: Style.fontFamily
             color: Style.textDescriptionColor
             Layout.fillWidth: true
-            Accessible.name: text.replace(/<br\s*\/?>/g, ' ').replace(/<[^>]+>/g, '')  // Strip HTML tags for accessibility
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text.replace(/<[^>]+>/g, '')  // Strip HTML tags for accessibility
+            Accessible.focusable: errorDialog.imageWriter ? errorDialog.imageWriter.isScreenReaderActive() : false
+            focusPolicy: (errorDialog.imageWriter && errorDialog.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
+            activeFocusOnTab: errorDialog.imageWriter ? errorDialog.imageWriter.isScreenReaderActive() : false
         }
 
         ImDialogActions {
@@ -238,112 +240,6 @@ ApplicationWindow {
                 text: CommonStrings.continueText
                 accessibleDescription: qsTr("Close the error dialog and continue")
                 onClicked: errorDialog.close()
-            }
-        }
-    }
-
-    // Offered when a write fails because Windows has no driver bound to the
-    // board in USB boot mode, e.g. after a silent install skipped it (#1804).
-    BaseDialog {
-        id: usbDriverDialog
-        objectName: "usbDriverDialog"
-        parent: overlayRoot
-        anchors.centerIn: parent
-
-        property string message: ""
-        property bool installing: false
-        property bool finished: false
-
-        function show(msg) {
-            message = msg + "\n\n" + qsTr("Raspberry Pi Imager can install the driver now. Windows will ask for administrator permission, and may ask you to trust the driver publisher.")
-            installing = false
-            finished = false
-            open()
-        }
-
-        function escapePressed() {
-            if (!installing)
-                usbDriverDialog.close()
-        }
-
-        Component.onCompleted: {
-            registerFocusGroup("content", function(){
-                if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
-                    return [usbDriverTitle, usbDriverMessage]
-                }
-                return []
-            }, 0)
-            registerFocusGroup("buttons", function(){
-                return usbDriverDialog.finished ? [usbDriverCloseButton]
-                                                : [usbDriverCancelButton, usbDriverInstallButton]
-            }, 1)
-        }
-
-        FocusableHeading {
-            id: usbDriverTitle
-            text: qsTr("USB driver needed")
-            font.pointSize: Style.fontSizeHeading
-            font.family: Style.fontFamilyBold
-            font.bold: true
-            color: Style.formLabelColor
-            Layout.fillWidth: true
-        }
-
-        FocusableText {
-            id: usbDriverMessage
-            text: usbDriverDialog.message.replace(/\n/g, "<br>")
-            textFormat: Text.StyledText
-            wrapMode: Text.WordWrap
-            font.pointSize: Style.fontSizeDescription
-            font.family: Style.fontFamily
-            color: Style.textDescriptionColor
-            Layout.fillWidth: true
-            Accessible.name: text.replace(/<br\s*\/?>/g, ' ').replace(/<[^>]+>/g, '')
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Style.spacingMedium
-            Item {
-                Layout.fillWidth: true
-            }
-            ImButton {
-                id: usbDriverCancelButton
-                visible: !usbDriverDialog.finished
-                enabled: !usbDriverDialog.installing
-                text: CommonStrings.cancel
-                accessibleDescription: qsTr("Close without installing the USB driver")
-                activeFocusOnTab: true
-                onClicked: usbDriverDialog.close()
-            }
-            ImButtonRed {
-                id: usbDriverInstallButton
-                visible: !usbDriverDialog.finished
-                enabled: !usbDriverDialog.installing
-                text: usbDriverDialog.installing ? qsTr("Installing...") : qsTr("Install driver")
-                accessibleDescription: qsTr("Install the Raspberry Pi USB boot driver. Windows asks for administrator permission.")
-                activeFocusOnTab: true
-                onClicked: {
-                    usbDriverDialog.installing = true
-                    ImageWriterSingleton.installUsbDriver()
-                }
-            }
-            ImButton {
-                id: usbDriverCloseButton
-                visible: usbDriverDialog.finished
-                text: CommonStrings.continueText
-                accessibleDescription: qsTr("Close the USB driver dialog and continue")
-                activeFocusOnTab: true
-                onClicked: usbDriverDialog.close()
-            }
-        }
-
-        Connections {
-            target: ImageWriterSingleton
-            function onUsbDriverInstallFinished(ok, msg) {
-                usbDriverDialog.installing = false
-                usbDriverDialog.finished = true
-                usbDriverDialog.message = msg
             }
         }
     }
@@ -365,7 +261,7 @@ ApplicationWindow {
         Component.onCompleted: {
             registerFocusGroup("content", function(){ 
                 // Only include text elements when screen reader is active (otherwise they're not focusable)
-                if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
+                if (storageRemovedDialog.imageWriter && storageRemovedDialog.imageWriter.isScreenReaderActive()) {
                     return [storageRemovedTitle, storageRemovedMessage]
                 }
                 return []
@@ -376,7 +272,7 @@ ApplicationWindow {
         }
 
         // Dialog content
-        FocusableHeading {
+        Text {
             id: storageRemovedTitle
             text: qsTr("Storage device removed")
             font.pointSize: Style.fontSizeHeading
@@ -384,9 +280,14 @@ ApplicationWindow {
             font.weight: Style.fontWeightSemiBold
             color: Style.formLabelColor
             Layout.fillWidth: true
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
+            Accessible.focusable: storageRemovedDialog.imageWriter ? storageRemovedDialog.imageWriter.isScreenReaderActive() : false
+            focusPolicy: (storageRemovedDialog.imageWriter && storageRemovedDialog.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
+            activeFocusOnTab: storageRemovedDialog.imageWriter ? storageRemovedDialog.imageWriter.isScreenReaderActive() : false
         }
 
-        FocusableText {
+        Text {
             id: storageRemovedMessage
             text: storageRemovedDialog.interrupted
                   ? qsTr("The drive was removed while writing. Flash it again before using it.")
@@ -396,6 +297,11 @@ ApplicationWindow {
             font.family: Style.fontFamily
             color: Style.textDescriptionColor
             Layout.fillWidth: true
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+            Accessible.focusable: storageRemovedDialog.imageWriter ? storageRemovedDialog.imageWriter.isScreenReaderActive() : false
+            focusPolicy: (storageRemovedDialog.imageWriter && storageRemovedDialog.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
+            activeFocusOnTab: storageRemovedDialog.imageWriter ? storageRemovedDialog.imageWriter.isScreenReaderActive() : false
         }
 
         ImDialogActions {
@@ -411,7 +317,7 @@ ApplicationWindow {
     // Quit dialog (modern style)
     BaseDialog {
         id: quitDialog
-        objectName: "quitWhileWritingDialog"
+        imageWriter: window.imageWriter
         parent: overlayRoot
         anchors.centerIn: parent
 
@@ -424,7 +330,7 @@ ApplicationWindow {
         Component.onCompleted: {
             registerFocusGroup("content", function(){ 
                 // Only include text elements when screen reader is active (otherwise they're not focusable)
-                if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
+                if (quitDialog.imageWriter && quitDialog.imageWriter.isScreenReaderActive()) {
                     return [quitTitle, quitMessage]
                 }
                 return []
@@ -435,7 +341,7 @@ ApplicationWindow {
         }
 
         // Dialog content
-        FocusableHeading {
+        Text {
             id: quitTitle
             text: qsTr("Are you sure you want to quit?")
             font.pointSize: Style.fontSizeHeading
@@ -443,9 +349,14 @@ ApplicationWindow {
             font.weight: Style.fontWeightSemiBold
             color: Style.formLabelColor
             Layout.fillWidth: true
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
+            Accessible.focusable: quitDialog.imageWriter ? quitDialog.imageWriter.isScreenReaderActive() : false
+            focusPolicy: (quitDialog.imageWriter && quitDialog.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
+            activeFocusOnTab: quitDialog.imageWriter ? quitDialog.imageWriter.isScreenReaderActive() : false
         }
 
-        FocusableText {
+        Text {
             id: quitMessage
             text: qsTr("ZFlash is still busy. Are you sure you want to quit?")
             font.pointSize: Style.fontSizeDescription
@@ -453,6 +364,11 @@ ApplicationWindow {
             color: Style.textDescriptionColor
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
+            Accessible.focusable: quitDialog.imageWriter ? quitDialog.imageWriter.isScreenReaderActive() : false
+            focusPolicy: (quitDialog.imageWriter && quitDialog.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
+            activeFocusOnTab: quitDialog.imageWriter ? quitDialog.imageWriter.isScreenReaderActive() : false
         }
 
         ImDialogActions {
@@ -477,75 +393,13 @@ ApplicationWindow {
 
     KeychainPermissionDialog {
         id: keychainpopup
-        objectName: "keychainPermissionDialog"
+        imageWriter: window.imageWriter
         parent: overlayRoot
         onAccepted: {
-            ImageWriterSingleton.keychainPermissionResponse(true);
+            window.imageWriter.keychainPermissionResponse(true);
         }
         onRejected: {
-            ImageWriterSingleton.keychainPermissionResponse(false);
-        }
-    }
-
-    // Privileged-helper UX (macOS SMAppService). Shown automatically when
-    // the helper isn't ready: first-time install, disabled in Settings,
-    // or registered but unreachable over XPC.
-    PrivilegedHelperDialog {
-        id: privilegedHelperDialog
-        parent: overlayRoot
-        helperState: ImageWriterSingleton ? ImageWriterSingleton.privilegedHelperState
-                                          : ImageWriterSingleton.Unknown
-    }
-    function _evaluatePrivilegedHelperState() {
-        if (!ImageWriterSingleton) return
-        const s = ImageWriterSingleton.privilegedHelperState
-        if (s === ImageWriterSingleton.NeedsInstall ||
-            s === ImageWriterSingleton.NeedsApproval ||
-            s === ImageWriterSingleton.NeedsRepair ||
-            s === ImageWriterSingleton.Unknown) {
-            if (!privilegedHelperDialog.opened) privilegedHelperDialog.open()
-        } else if (privilegedHelperDialog.opened) {
-            privilegedHelperDialog.close()
-        }
-    }
-    Connections {
-        target: ImageWriterSingleton
-        function onPrivilegedHelperStateChanged() {
-            window._evaluatePrivilegedHelperState()
-        }
-        function onError() {
-            // After any open/write failure, re-probe the helper state.
-            // If the user disabled it from Settings mid-session, this is
-            // how we discover that and surface the right dialog instead
-            // of a bare "Failed to open disk" message.
-            ImageWriterSingleton.refreshPrivilegedHelperState()
-        }
-    }
-    Timer {
-        // While the user is parked on the helper dialog, re-probe
-        // periodically so that enabling it in Settings closes the
-        // dialog without further interaction.
-        interval: 2000
-        repeat: true
-        running: privilegedHelperDialog.opened
-                  && ImageWriterSingleton
-                  && (ImageWriterSingleton.privilegedHelperState === ImageWriterSingleton.NeedsApproval
-                      || ImageWriterSingleton.privilegedHelperState === ImageWriterSingleton.Unknown)
-        onTriggered: {
-            ImageWriterSingleton.refreshPrivilegedHelperState()
-        }
-    }
-
-    Connections {
-        // The timer above would have launchd retry a helper it cannot
-        // start every two seconds. Coming back from System Settings is
-        // the one moment a look is worth it.
-        target: Qt.application
-        function onStateChanged() {
-            if (Qt.application.state === Qt.ApplicationActive
-                    && privilegedHelperDialog.opened
-                    && ImageWriterSingleton.privilegedHelperState === ImageWriterSingleton.NeedsRepair)
-                ImageWriterSingleton.refreshPrivilegedHelperState()
+            window.imageWriter.keychainPermissionResponse(false);
         }
     }
 
@@ -554,6 +408,7 @@ ApplicationWindow {
 
     UpdateAvailableDialog {
         id: updatepopup
+        imageWriter: window.imageWriter
         // parent can be set to overlayRoot if needed for centering above
         parent: overlayRoot
         onAccepted: {}
@@ -563,7 +418,7 @@ ApplicationWindow {
     // Permission warning dialog for when not running with elevated privileges
     BaseDialog {
         id: permissionWarningDialog
-        objectName: "permissionWarningDialog"
+        imageWriter: window.imageWriter
         parent: overlayRoot
         anchors.centerIn: parent
         closePolicy: Popup.NoAutoClose  // Prevent closing with escape or clicking outside
@@ -594,7 +449,7 @@ ApplicationWindow {
         }
         
         // Dialog content
-        FocusableHeading {
+        Text {
             id: headingText
             text: qsTr("Insufficient Permissions")
             font.pointSize: Style.fontSizeHeading
@@ -602,10 +457,15 @@ ApplicationWindow {
             font.weight: Style.fontWeightSemiBold
             color: Style.formLabelErrorColor
             Layout.fillWidth: true
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
             Accessible.description: text
+            Accessible.focusable: permissionWarningDialog.imageWriter ? permissionWarningDialog.imageWriter.isScreenReaderActive() : false
+            focusPolicy: (permissionWarningDialog.imageWriter && permissionWarningDialog.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
+            activeFocusOnTab: permissionWarningDialog.imageWriter ? permissionWarningDialog.imageWriter.isScreenReaderActive() : false
         }
         
-        FocusableText {
+        Text {
             id: messageText
             text: permissionWarningDialog.warningMessage
             font.pointSize: Style.fontSizeDescription
@@ -613,8 +473,13 @@ ApplicationWindow {
             color: Style.textDescriptionColor
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
             Accessible.description: qsTr("Error message explaining why elevated privileges are required")
+            Accessible.focusable: permissionWarningDialog.imageWriter ? permissionWarningDialog.imageWriter.isScreenReaderActive() : false
             Accessible.ignored: false
+            focusPolicy: (permissionWarningDialog.imageWriter && permissionWarningDialog.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
+            activeFocusOnTab: permissionWarningDialog.imageWriter ? permissionWarningDialog.imageWriter.isScreenReaderActive() : false
         }
         
         ImDialogActions {
@@ -625,9 +490,9 @@ ApplicationWindow {
                 accessibleDescription: qsTr("Install system authorization to allow ZFlash to run with elevated privileges")
                 visible: permissionWarningDialog.imageWriter && permissionWarningDialog.imageWriter.isElevatableBundle()
                 onClicked: {
-                    if (ImageWriterSingleton.installElevationPolicy()) {
+                    if (permissionWarningDialog.imageWriter.installElevationPolicy()) {
                         // Policy installed successfully - restart with elevated privileges
-                        ImageWriterSingleton.restartWithElevatedPrivileges()
+                        permissionWarningDialog.imageWriter.restartWithElevatedPrivileges()
                     }
                 }
             }
@@ -641,28 +506,18 @@ ApplicationWindow {
         }
     }
 
-    // Lazily constructed: each of these dialogs is ~600 lines of QML and is only
-    // reachable on user action (the "App Options" button / a debug shortcut), so we
-    // keep them off the startup path. The Loader is inactive until first use; once
-    // realized it persists, so subsequent opens reuse the same instance.
-    Loader {
-        id: appOptionsLoader
-        active: false
-        sourceComponent: AppOptionsDialog {
-            objectName: "appOptionsDialog"
-            parent: overlayRoot
-            wizardContainer: wizardContainer
-        }
+    AppOptionsDialog {
+        id: appOptionsDialog
+        parent: overlayRoot
+        imageWriter: window.imageWriter
+        wizardContainer: wizardContainer
     }
 
-    Loader {
-        id: debugOptionsLoader
-        active: false
-        sourceComponent: DebugOptionsDialog {
-            objectName: "debugOptionsDialog"
-            parent: overlayRoot
-            wizardContainer: wizardContainer
-        }
+    DebugOptionsDialog {
+        id: debugOptionsDialog
+        parent: overlayRoot
+        imageWriter: window.imageWriter
+        wizardContainer: wizardContainer
     }
 
     // Removed embeddedFinishedPopup; handled by Wizard Done step
@@ -670,28 +525,32 @@ ApplicationWindow {
     // QML fallback save dialog for performance data export
     ImSaveFileDialog {
         id: performanceSaveDialog
-        objectName: "performanceSaveDialog"
         parent: overlayRoot
         anchors.centerIn: parent
+        imageWriter: window.imageWriter
         dialogTitle: qsTr("Save Performance Data")
         nameFilters: [qsTr("JSON files (*.json)"), qsTr("All files (*)")]
         
         onAccepted: {
-            var filePath = ImageWriterSingleton.localPathFromUrl(selectedFile)
+            var filePath = String(selectedFile)
+            // Strip file:// prefix for the C++ call
+            if (filePath.indexOf("file://") === 0) {
+                filePath = filePath.substring(7)
+            }
             if (filePath.length > 0) {
                 console.log("Saving performance data to:", filePath)
-                ImageWriterSingleton.exportPerformanceDataToFile(filePath)
+                imageWriter.exportPerformanceDataToFile(filePath)
             }
         }
     }
 
     // Handle signal from C++ when native save dialog isn't available
     Connections {
-        target: ImageWriterSingleton
+        target: imageWriter
         function onPerformanceSaveDialogNeeded(suggestedFilename, initialDir) {
             console.log("Native save dialog not available, using QML fallback")
             performanceSaveDialog.suggestedFilename = suggestedFilename
-            var folderUrl = String(ImageWriterSingleton.fileUrlFromLocalPath(initialDir))
+            var folderUrl = (Qt.platform.os === "windows") ? ("file:///" + initialDir) : ("file://" + initialDir)
             performanceSaveDialog.currentFolder = folderUrl
             performanceSaveDialog.folder = folderUrl
             performanceSaveDialog.open()
@@ -699,13 +558,13 @@ ApplicationWindow {
         
         // Update title when custom repository changes
         function onCustomRepoChanged() {
-            window.customRepoHost = ImageWriterSingleton.customRepoHost()
+            window.customRepoHost = imageWriter.customRepoHost()
         }
         
         // Update title when repo host changes after redirect
         // This ensures "Using data from X" shows the final URL host after redirects
         function onCustomRepoHostChanged() {
-            window.customRepoHost = ImageWriterSingleton.customRepoHost()
+            window.customRepoHost = imageWriter.customRepoHost()
         }
     }
 
@@ -720,7 +579,7 @@ ApplicationWindow {
     }
 
     function onNetworkInfo(msg) {
-        if (ImageWriterSingleton.isEmbeddedMode() && wizardContainer) {
+        if (imageWriter.isEmbeddedMode() && wizardContainer) {
             wizardContainer.networkInfoText = msg;
         }
     }
@@ -752,11 +611,12 @@ ApplicationWindow {
     function onKeychainPermissionRequested() {
         // If warnings are disabled, automatically grant permission without showing dialog
         if (wizardContainer.disableWarnings) {
-            ImageWriterSingleton.keychainPermissionResponse(true);
+            window.imageWriter.keychainPermissionResponse(true);
         } else {
             keychainpopup.askForPermission();
         }
     }
+    
     
     function onPermissionWarning(message) {
         permissionWarningDialog.showWarning(message);

@@ -218,11 +218,14 @@ int runDiagnosticCore(priv::IPrivilegedWriter& backend,
 #endif
 #if defined(__linux__)
         if (!bulk_ok) {
+#if defined(RPI_IMAGER_ENABLE_LINUX_HELPER)
             if (auto* polkit = dynamic_cast<priv::backends::LinuxPolkitBackend*>(&backend)) {
                 rc = doBulkRoundTrip(*polkit, open.value);
                 bulk_ok = true;
-            } else if (auto* embedded =
-                           dynamic_cast<priv::backends::LinuxEmbeddedBackend*>(&backend)) {
+            } else
+#endif
+            if (auto* embedded =
+                    dynamic_cast<priv::backends::LinuxEmbeddedBackend*>(&backend)) {
                 rc = doBulkRoundTrip(*embedded, open.value);
                 bulk_ok = true;
             }

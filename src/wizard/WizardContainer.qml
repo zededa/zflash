@@ -22,7 +22,7 @@ import RpiImager
 Item {
     id: root
 
-    required property ImageWriter imageWriter
+    required property var imageWriter
     property int sidebarWidthValue: Style.sidebarWidth
     property var optionsPopup: null
     property var overlayRootRef: null
@@ -53,7 +53,7 @@ Item {
 
     // ── Write state (derived from C++ state machine) ─────────────────────
     readonly property bool isWriting: {
-        var s = ImageWriterSingleton.writeState
+        var s = imageWriter.writeState
         return s === ImageWriterSingleton.Preparing || s === ImageWriterSingleton.Writing ||
                s === ImageWriterSingleton.Verifying || s === ImageWriterSingleton.Finalizing ||
                s === ImageWriterSingleton.Cancelling
@@ -344,7 +344,7 @@ Item {
                 eveConfigMode = "advanced"
             }
             // Restore persisted sidebar width
-            var savedWidth = ImageWriterSingleton.getStringSetting("sidebarWidth")
+            var savedWidth = imageWriter.getStringSetting("sidebarWidth")
             if (savedWidth) {
                 sidebarWidthValue = clampSidebarWidth(parseInt(savedWidth))
             }
@@ -353,20 +353,7 @@ Item {
 
     // ── Sidebar helpers ───────────────────────────────────────────────────
     function clampSidebarWidth(width) {
-        // Anything that is not a finite number goes through Math.min/max
-        // untouched and lands in sidebarWidthValue -- an int property, where
-        // it becomes 0. A sidebar of no width takes the whole navigation off
-        // the screen and the splitter that would reset it with it, so there is
-        // nothing left to drag back; and since the value comes from a
-        // persisted setting, it happens again on every launch. The application
-        // only ever writes a clamped integer here, but a corrupted or
-        // hand-edited settings file does not have to.
-        const asNumber = Number(width)
-        if (!isFinite(asNumber)) {
-            return Style.sidebarWidth
-        }
-        return Math.max(Style.sidebarMinWidth,
-                        Math.min(Style.sidebarMaxWidth, asNumber))
+        return Math.max(Style.sidebarMinWidth, Math.min(Style.sidebarMaxWidth, width))
     }
     function saveSidebarWidth(width) {
         if (imageWriter) imageWriter.setSetting("sidebarWidth", width.toString())
@@ -472,7 +459,7 @@ Item {
     Connections {
         target: root.imageWriter
         function onSuccess() {
-            if (root.currentStep === root.stepWriting && root.imageWriter.writeState === ImageWriter.Succeeded)
+            if (root.currentStep === root.stepWriting && root.imageWriter.writeState === ImageWriterSingleton.Succeeded)
                 root.jumpToStep(root.stepDone)
         }
     }
@@ -838,31 +825,12 @@ Item {
     }
 
     Component {
-        id: eulaAcceptanceStep
-        EulaAcceptanceStep {
-            wizardContainer: root
-            appOptionsButton: optionsButton
-            onNextClicked: {
-                // Only advance once the licence is accepted
-                if (isAccepted) {
-                    root.nextStep()
-                }
-            }
-            onBackClicked: root.previousStep()
-        }
-    }
-
-    Component {
         id: storageSelectionStep
         StorageSelectionStep {
-            id: storageStep
+            imageWriter: root.imageWriter
             wizardContainer: root
             appOptionsButton: optionsButton
-            onNextClicked: {
-                if (storageStep.deviceAccessAllowed())
-                    root.nextStep()
-            }
-            onAccessGranted: root.nextStep()
+            onNextClicked: root.nextStep()
             onBackClicked: root.previousStep()
         }
     }
@@ -882,6 +850,7 @@ Item {
     Component {
         id: writingStep
         WritingStep {
+            imageWriter: root.imageWriter
             wizardContainer: root
             appOptionsButton: optionsButton
             onBackClicked: root.previousStep()
@@ -891,6 +860,7 @@ Item {
     Component {
         id: doneStep
         DoneStep {
+            imageWriter: root.imageWriter
             wizardContainer: root
             showBackButton: false
             nextButtonText: CommonStrings.finish

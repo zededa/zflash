@@ -54,12 +54,11 @@ protected:
     uint16_t _bytesPerSector, _fat32_fsinfoSector;
     QList<uint32_t> _fatStartOffset;
     QList<uint32_t> _currentDirClusters;
-    /* The directory openDir() opens: 0 = root, else the first cluster of a
-       folder. Set by writeFile() while it works inside a folder. */
-    uint32_t _dirFirstCluster = 0;
-    /* True while the open directory is a chain of clusters (any folder, and
-       the FAT32 root); false for the fixed-size FAT12/16 root directory. */
-    bool _dirIsClusterChain = false;
+    // Whether the walk in progress is over the FAT12/16 root directory,
+    // which is a fixed region of sectors rather than a cluster chain. Every
+    // other directory, on every FAT type, is a chain, so this and not the
+    // FAT type decides whether to follow one.
+    bool _inFat16RootDir = false;
 
     QList<uint32_t> getClusterChain(uint32_t firstCluster);
     void setFAT12(uint32_t cluster, uint16_t value);

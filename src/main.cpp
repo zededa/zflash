@@ -471,6 +471,49 @@ int main(int argc, char *argv[])
     app.setApplicationName("ZFlash");
     app.setApplicationDisplayName("ZFlash");
     app.setApplicationVersion(ImageWriter::staticVersion());
+    // Before anything reads or writes a setting. The file holds the crypt
+    // hash of the Pi's account password, the Wi-Fi passphrase, and in
+    // organisation mode a Connect API key -- and QSettings would create it
+    // world-readable. Narrows an existing one too, which is what carries the
+    // fix onto an installation that already has the file.
+    {
+        const QString settingsFile = QSettings().fileName();
+        const rpi_imager::SettingsPermissions perms =
+            rpi_imager::secureSettingsFile(settingsFile);
+        if (perms.registry) {
+            // Windows: a registry key, already readable only by its account.
+        } else if (perms.foreignOwner) {
+            // Left readable on purpose: it is not ours to narrow, and
+            // narrowing it would be worse than leaving it -- see
+            // secureSettingsFile.
+            qWarning() << "The settings file" << settingsFile
+                       << "belongs to another account and is left as it is;"
+                       << "run Imager once with the privileges that created it"
+                       << "to have it handed back";
+        } else if (!perms.secured) {
+            qWarning() << "Could not restrict permissions on the settings file"
+                       << settingsFile
+                       << "-- it may be readable by other accounts on this machine";
+        } else if (perms.reowned) {
+            qDebug() << "Handed the settings file back to the invoking user";
+        } else if (perms.tightened) {
+            qDebug() << "Restricted permissions on the existing settings file";
+        }
+
+        // Elevated, QSettings saves as root into wherever the directory
+        // resolves. Somewhere the user doesn't own is a planted link.
+        int uid = -1;
+        int gid = -1;
+        const QFileInfo directory(QFileInfo(settingsFile).absolutePath());
+        if (PlatformQuirks::invokingUser(&uid, &gid) &&
+            QFileInfo(directory.canonicalFilePath()).ownerId() != static_cast<uint>(uid)) {
+            static QTemporaryDir sessionOnly;
+            QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, sessionOnly.path());
+            QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, sessionOnly.path());
+            qWarning() << "The settings directory" << directory.filePath()
+                       << "does not belong to the invoking user; settings will not be saved";
+        }
+    }
 
     // Log text scaling factor for debugging (all modes)
     qDebug() << "Text scale factor:" << PlatformQuirks::detectTextScaleFactor();
@@ -535,14 +578,10 @@ int main(int argc, char *argv[])
     // Create ImageWriter early to check embedded mode
     ImageWriter imageWriter(nullptr);
 
-    // Register as the handler for the rpi-imager:// URL scheme so the Raspberry
-    // Pi Connect sign-in callback can route back to us. Platform mechanics live
-    // in the PAL (desktop file on Linux, Launch Services on macOS, installer on
-    // Windows). Skipped in embedded mode, which has no desktop environment.
-    if (!imageWriter.isEmbeddedMode())
-    {
-        PlatformQuirks::registerUriScheme();
-    }
+    // Upstream registers ZFlash as the rpi-imager:// URL handler here, for the
+    // Raspberry Pi Connect sign-in callback. ZFlash has no Pi Connect sign-in,
+    // and taking the scheme would break a real Raspberry Pi Imager installed on
+    // the same machine, so it does not register.
 
 #ifdef Q_OS_LINUX
     if (imageWriter.isEmbeddedMode()) {
@@ -954,7 +993,10 @@ int main(int argc, char *argv[])
     // qt_add_qml_module module's other C++ types (HWListModel, DriveListModel, ...).
     ImageWriter::setQmlInstance(&imageWriter);
 
+    // ZFlash's QML also takes the instance as main.qml's imageWriter property
+    // and hands it down the wizard, as it did before the singleton existed.
     engine.setInitialProperties(QVariantMap{
+        {"imageWriter", QVariant::fromValue(&imageWriter)},
         {"showLanguageSelection", showLanguageSelection}
     });
     engine.load(QUrl(QStringLiteral("qrc:/qt/qml/RpiImager/main.qml")));

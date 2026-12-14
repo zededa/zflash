@@ -27,7 +27,10 @@ bool preferNativePrivilegedHelper(const char* platform_opt_out_env) {
 rpi_imager::privileged::IPrivilegedWriter& getProcessPrivilegedWriter() {
     static std::unique_ptr<rpi_imager::privileged::IPrivilegedWriter> writer = [] {
         rpi_imager::privileged::PrivilegedWriterFactory::Config config;
-#if defined(__APPLE__)
+#if defined(__APPLE__) && defined(RPI_IMAGER_DISABLE_MACOS_HELPER)
+        // Built without the helper: authopen in-process (LocalShimBackend).
+        config.prefer_helper = false;
+#elif defined(__APPLE__)
         // On macOS, the privileged helper backend is the default. Opt
         // out via RPI_IMAGER_USE_LEGACY_AUTHOPEN=1 (or the old
         // RPI_IMAGER_USE_XPC_HELPER=0) for diagnostic comparison or

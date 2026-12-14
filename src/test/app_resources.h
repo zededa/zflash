@@ -25,8 +25,12 @@ inline void initAppResources()
     // Names are the .qrc basenames: qml.qrc from the source tree, and the
     // three generated at build time.
     Q_INIT_RESOURCE(qml);
+#ifdef RPI_TEST_HAVE_TIMEZONES_QRC
     Q_INIT_RESOURCE(timezones_generated);
+#endif
+#ifdef RPI_TEST_HAVE_COUNTRIES_QRC
     Q_INIT_RESOURCE(countries_generated);
+#endif
     Q_INIT_RESOURCE(translations);
 }
 

@@ -16,11 +16,11 @@
 # Windows cert store when RPI_IMAGER_AUTO_TRUST_SIGNING_CERT is ON (default).
 # See doc/windows-privileged-helper-dev.md.
 
-set(RPI_IMAGER_PUBLISHER_ORG "Raspberry Pi Ltd" CACHE STRING
+set(RPI_IMAGER_PUBLISHER_ORG "ZEDEDA, Inc." CACHE STRING
     "Publisher shown in VERSIONINFO and by the installer, and the install directory name")
-set(RPI_IMAGER_SIGNER_ORG "Raspberry Pi Limited" CACHE STRING
+set(RPI_IMAGER_SIGNER_ORG "ZEDEDA, Inc." CACHE STRING
     "Authenticode signer Organization (O=) pinned by the Windows helper (§14.4); must match the signing cert")
-set(RPI_IMAGER_WINDOWS_CLIENT_EXE "rpi-imager.exe" CACHE STRING
+set(RPI_IMAGER_WINDOWS_CLIENT_EXE "ZFlash.exe" CACHE STRING
     "Client executable basename accepted by the Windows helper peer auth")
 set(RPI_IMAGER_TRUSTED_SIGNER_THUMBPRINTS "" CACHE STRING
     "Extra SHA-1 hex thumbprints accepted by Windows helper peer auth (§14.4), in addition to any auto-discovered signing cert. Semicolon-separated.")

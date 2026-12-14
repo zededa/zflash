@@ -12,6 +12,7 @@
 #include "drivelistmodel.h"
 #include "hwlistmodel.h"
 #include "oslistmodel.h"
+#include "evereleasefetcher.h"
 #include "urlfmt.h"
 #include "clipboardhelper.h"
 #include "platformhelper.h"
@@ -482,6 +483,8 @@ public slots:
                                                 QStringLiteral("Created by C++"));
         qmlRegisterUncreatableType<OSListModel>(kUri, 1, 0, "OSListModel",
                                                 QStringLiteral("Created by C++"));
+        // ZFlash: instantiated by EveVersionStep.
+        qmlRegisterType<EveReleaseFetcher>(kUri, 1, 0, "EveReleaseFetcher");
         qmlRegisterSingletonType<UrlFmt>(kUri, 1, 0, "UrlFmt",
                                          [](QQmlEngine *, QJSEngine *) -> QObject * {
                                              return new UrlFmt;

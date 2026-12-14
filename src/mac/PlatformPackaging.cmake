@@ -185,13 +185,48 @@ add_custom_command(TARGET ${PROJECT_NAME}
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${APP_BUNDLE_PATH}/Contents/Resources/qml/QtQuick/Controls/macOS"
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${APP_BUNDLE_PATH}/Contents/Resources/qml/QtQuick/Controls/FluentWinUI3"
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${APP_BUNDLE_PATH}/Contents/Resources/qml/QtQuick/Controls/designer"
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "${APP_BUNDLE_PATH}/Contents/Resources/qml/QtQuick/Controls/Native"
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${APP_BUNDLE_PATH}/Contents/Resources/qml/QtQuick/NativeStyle"
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "${APP_BUNDLE_PATH}/Contents/Resources/qml/QtQml/DesignSupport"
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${APP_BUNDLE_PATH}/Contents/Resources/qml/QtQuick/VirtualKeyboard"
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${APP_BUNDLE_PATH}/Contents/Resources/qml/QtTest"
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${APP_BUNDLE_PATH}/Contents/Resources/qml/Qt/test"
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${APP_BUNDLE_PATH}/Contents/Resources/qml/Assets"
     COMMAND /bin/sh -c "find \"${APP_BUNDLE_PATH}/Contents/Resources/qml\" -type d -name 'objects-*' -prune -exec rm -rf {} +"
     COMMENT "Removing unused QML theme directories and modules (keeping Material theme + Basic fallback)"
+)
+
+# Modules the UI never imports. macdeployqt puts their plugins in PlugIns/quick,
+# which still load the backing libraries, so both halves have to go.
+# ZFlash keeps QtQuick/Effects (the blur behind dialogs in main.qml) and
+# QtQuick/Shapes (the vector icons in ImIcon.qml), which upstream prunes.
+set(_unused_qml_modules
+    QtQuick/Dialogs QtQuick/Particles
+    QtQuick/VectorImage QtQuick/tooling QtQml/XmlListModel)
+set(_unused_qml_plugins
+    qtquickdialogsplugin qtquickdialogs2quickimplplugin particlesplugin
+    qquickvectorimageplugin
+    qquickvectorimagehelpersplugin quicktoolingplugin qmlxmllistmodelplugin)
+set(_prune_qml_cmds)
+foreach(_m IN LISTS _unused_qml_modules)
+    list(APPEND _prune_qml_cmds COMMAND ${CMAKE_COMMAND} -E remove_directory
+        "${APP_BUNDLE_PATH}/Contents/Resources/qml/${_m}")
+endforeach()
+foreach(_p IN LISTS _unused_qml_plugins)
+    list(APPEND _prune_qml_cmds COMMAND ${CMAKE_COMMAND} -E remove -f
+        "${APP_BUNDLE_PATH}/Contents/PlugIns/quick/lib${_p}.dylib")
+endforeach()
+add_custom_command(TARGET ${PROJECT_NAME}
+    POST_BUILD
+    ${_prune_qml_cmds}
+    COMMENT "Removing QML modules the UI does not import"
+)
+
+# Runs after every prune above: it removes the libraries they leave unloaded.
+add_custom_command(TARGET ${PROJECT_NAME}
+    POST_BUILD
+    COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/mac/prune_unlinked_libs.sh" "${APP_BUNDLE_PATH}"
+    COMMENT "Removing Qt libraries nothing in the bundle loads"
 )
 
 # Install both the native appearance catalog and the legacy fallback after macdeployqt.
@@ -255,6 +290,8 @@ file(WRITE "${_dmg_extra_vars}"
     # Same name as the unsigned DMG (CreateUnsignedDMG.cmake); the version is
     # filled in at build time from the version vars file.
     "set(FINAL_DMG_PATH \"${CMAKE_BINARY_DIR}/${APP_NAME}-\${IMAGER_VERSION_STR}.dmg\")\n"
+    "set(RPI_IMAGER_SBOM_INPUTS \"${RPI_IMAGER_SBOM_INPUTS}\")\n"
+    "set(RPI_IMAGER_SBOM_GENERATOR \"${RPI_IMAGER_SBOM_GENERATOR}\")\n"
 )
 
 if(IMAGER_SIGNED_APP)

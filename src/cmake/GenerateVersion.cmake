@@ -37,8 +37,39 @@ if(DEFINED IMAGER_VERSION_OVERRIDE AND NOT "${IMAGER_VERSION_OVERRIDE}" STREQUAL
     set(VERSION_STR "${IMAGER_VERSION_OVERRIDE}")
 endif()
 
-# Parse numeric version components (e.g. v2.0.0-rc4-60-geac7c2f0 → 2, 0, 0)
-string(REGEX MATCH "^v?([0-9]+)\\.([0-9]+)\\.([0-9]+)" _match "${VERSION_STR}")
+# When the source was committed, as seconds since the epoch. No real clock
+# can be earlier, so a machine with nothing to set its time -- embedded has
+# no timesyncd, and a board without an RTC battery boots at 1970 -- can tell
+# a clock that cannot be right from one that might be. The commit rather than
+# the build time keeps the output reproducible. A tarball build has no git,
+# and Debian's SOURCE_DATE_EPOCH is the changelog date, which serves equally.
+# 0 means unknown, and no floor.
+set(SOURCE_EPOCH 0)
+if(GIT_EXECUTABLE)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" log -1 --format=%ct
+        WORKING_DIRECTORY "${SOURCE_DIR}"
+        OUTPUT_VARIABLE GIT_COMMIT_EPOCH
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+        RESULT_VARIABLE GIT_EPOCH_RESULT
+    )
+    if(GIT_EPOCH_RESULT EQUAL 0 AND GIT_COMMIT_EPOCH MATCHES "^[0-9]+$")
+        set(SOURCE_EPOCH "${GIT_COMMIT_EPOCH}")
+    endif()
+endif()
+if(SOURCE_EPOCH EQUAL 0 AND "$ENV{SOURCE_DATE_EPOCH}" MATCHES "^[0-9]+$")
+    set(SOURCE_EPOCH "$ENV{SOURCE_DATE_EPOCH}")
+endif()
+
+# Parse numeric version components (e.g. v2.0.0-rc4-60-geac7c2f0 → 2, 0, 0, 0)
+#
+# The fourth component is optional and exists for hotfix tags such as v2.0.11.1.
+# It must be carried through: Windows FILEVERSION and the assembly manifest are
+# built from these numbers, so truncating to three would make a hotfix report
+# the same file version as the release it fixes, and anything keyed on that
+# (winget, SCCM, inventory tooling, crash triage) could not tell them apart.
+string(REGEX MATCH "^v?([0-9]+)\\.([0-9]+)\\.([0-9]+)(\\.([0-9]+))?" _match "${VERSION_STR}")
 if(_match)
     set(VERSION_MAJOR "${CMAKE_MATCH_1}")
     set(VERSION_MINOR "${CMAKE_MATCH_2}")

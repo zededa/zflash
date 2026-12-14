@@ -62,8 +62,6 @@ italian.SetupWindowTitle=Installazione di {#MyAppName} {#MyAppVersion}
 
 [CustomMessages]
 ProgramName={#MyAppName}
-; Matches the app's own zh translation
-chinesesimplified.ProgramName=树莓派启动盘制作工具
 italian.NameAndVersion=%1 %2
 italian.AdditionalIcons=Collegamenti:
 italian.CreateDesktopIcon=Crea collegamento programma sul &desktop
@@ -118,7 +116,7 @@ Source: "@CMAKE_BINARY_DIR@\deploy\rpi-imager-callback-relay.exe"; DestDir: "{ap
 Source: "@CMAKE_BINARY_DIR@\deploy\rpi-imager-writer.exe"; DestDir: "{app}"; Flags: ignoreversion signonce skipifsourcedoesntexist
 Source: "@CMAKE_BINARY_DIR@\deploy\license.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; SPDX and CycloneDX SBOMs, written by the rpi_imager_sbom build target.
-Source: "@CMAKE_BINARY_DIR@\deploy\sbom\*.json"; DestDir: "{app}\sbom"; Flags: ignoreversion
+Source: "@CMAKE_BINARY_DIR@\deploy\sbom\*.json"; DestDir: "{app}\sbom"; Flags: ignoreversion skipifsourcedoesntexist
 
 ; Core DLLs
 Source: "@CMAKE_BINARY_DIR@\deploy\D3Dcompiler_47.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
@@ -152,7 +150,7 @@ Name: "{commondesktop}\{cm:ProgramName}"; Filename: "{app}\{#MyAppExeName}"; Tas
 ; driver-trust prompt that blocks unattended deployment (#1804).
 Filename: "{sys}\pnputil.exe"; Parameters: "/add-driver ""{app}\rpiboot-winusb.inf"" /install"; Flags: runhidden waituntilterminated; Check: ShouldInstallUSBDriver; StatusMsg: "Installing USB driver for Raspberry Pi boot mode..."
 
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [InstallDelete]
 ; Qt the build no longer ships. qml\ is reinstalled whole.
@@ -163,8 +161,6 @@ Type: files; Name: "{app}\Qt6QuickControls2FluentWinUI3.dll"
 Type: files; Name: "{app}\Qt6QuickControls2Windows.dll"
 Type: files; Name: "{app}\Qt6QuickNativeStyle.dll"
 Type: files; Name: "{app}\Qt6QuickDialogs2*.dll"
-Type: files; Name: "{app}\Qt6QuickEffects.dll"
-Type: files; Name: "{app}\Qt6QuickShapes.dll"
 Type: files; Name: "{app}\Qt6QuickVectorImage*.dll"
 Type: files; Name: "{app}\Qt6Lottie*.dll"
 Type: files; Name: "{app}\Qt6QuickTest.dll"
@@ -571,6 +567,26 @@ begin
   end;
 
   if CurUninstallStep = usPostUninstall then begin
+    // Delete the cached OS download (potentially several GB). Path is read
+    // from QSettings at HKCU\Software\Zededa\ZFlash\caching\lastFileName.
+    // The basename check guards against a tampered HKCU value being used to
+    // point this admin-elevated uninstaller at an unrelated file.
+    if RegQueryStringValue(HKCU, 'Software\Zededa\ZFlash\caching',
+                           'lastFileName', CacheFile) then
+    begin
+      if (CacheFile <> '') and
+         (CompareText(ExtractFileName(CacheFile), 'lastdownload.cache') = 0) and
+         FileExists(CacheFile) then
+      begin
+        Log('Removing cached OS download: ' + CacheFile);
+        DeleteFile(CacheFile);
+
+        CacheDir := ExtractFileDir(CacheFile);
+        if (CacheDir <> '') and DirExists(CacheDir) then
+          RemoveDir(CacheDir); // no-op unless empty
+      end;
+    end;
+
     // Remove QSettings registry key for current user
     // QSettings path: HKCU\Software\<Organization>\<AppName>
     // Organization: "Zededa", AppName: "ZFlash"

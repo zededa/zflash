@@ -537,15 +537,13 @@ TEST_CASE("A download that stops mid-archive is not blamed on the file",
     CHECK_FALSE(outcome.errorMessage.contains(QStringLiteral("image file is incomplete")));
 }
 
-TEST_CASE("A download that stops mid-archive with no hash to check is not caught",
-          "[extract][!shouldfail]")
+TEST_CASE("A download that stops mid-archive with no hash to check is caught",
+          "[extract]")
 {
-    // The same short archive with no hash published for it. Nothing refuses
-    // it: the extract loop treats running out of input as the end of the
-    // stream (it has to -- see the case above), _extractTotal is carried for
-    // the progress bar and never compared against what was actually
-    // decompressed, and with no hash there is nothing else looking. The card
-    // is written two thirds of the way and reported as a success.
+    // The same short archive with no hash published for it. Upstream marks
+    // this as a known gap (the card written two thirds of the way and
+    // reported as a success); ZFlash's extractor reports the outcome itself
+    // and refuses the short stream, so here it is expected to fail the write.
     if (!haveTool(QStringLiteral("xz")))
         SKIP("xz is not installed, so no .xz image can be built to cut short");
 

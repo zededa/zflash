@@ -19,6 +19,7 @@
 #include "drivelistmodel.h"
 #include "hwlistmodel.h"
 #include "oslistmodel.h"
+#include "evereleasefetcher.h"
 #include "urlfmt.h"
 #include "app_resources.h"
 #include "test_scratch.h"
@@ -51,6 +52,8 @@ void registerTypes()
     qmlRegisterUncreatableType<DriveListModel>(kUri, 1, 0, "DriveListModel", "Created by C++");
     qmlRegisterUncreatableType<HWListModel>(kUri, 1, 0, "HWListModel", "Created by C++");
     qmlRegisterUncreatableType<OSListModel>(kUri, 1, 0, "OSListModel", "Created by C++");
+    // ZFlash: instantiated by EveVersionStep.
+    qmlRegisterType<EveReleaseFetcher>(kUri, 1, 0, "EveReleaseFetcher");
     qmlRegisterSingletonType<UrlFmt>(kUri, 1, 0, "UrlFmt",
                                      [](QQmlEngine *, QJSEngine *) -> QObject * {
                                          return new UrlFmt;

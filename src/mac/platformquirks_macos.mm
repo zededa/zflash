@@ -543,4 +543,23 @@ qreal fontDpiCorrection()
     return 1.0;
 }
 
+void logFontEngine()
+{
+    qDebug() << "Font engine: Core Text";
+}
+
+} // namespace PlatformQuirks
+
+namespace PlatformQuirks {
+
+bool canReadFile(const QString &path)
+{
+    return QFileInfo(path).isReadable();
+}
+
+bool isUsbDeviceWithoutDriver(quint16, quint16)
+{
+    return false;
+}
+
 } // namespace PlatformQuirks

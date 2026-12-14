@@ -19,6 +19,14 @@
 /* Time synchronization URL (only used on linuxfb QPA platform, URL must be HTTP) */
 #define TIME_URL                                "http://downloads.raspberrypi.com/"
 
+/* Raspberry Pi Connect API */
+#define CONNECT_API_URL                         "https://api.connect.raspberrypi.com"
+
+/* Client ID issued to Imager for the Connect device-code sign-in (embedded
+ * mode, which has no browser for the usual sign-in). The API answers 401 to
+ * an ID it does not know. */
+#define CONNECT_DEVICE_CLIENT_ID                "F0245915-2B1C-4FB4-86BC-15AEA995FE62"
+
 /* Hash algorithm for verifying (uncompressed image) checksum */
 #define OSLIST_HASH_ALGORITHM                   QCryptographicHash::Sha256
 

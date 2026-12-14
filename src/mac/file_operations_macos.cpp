@@ -1077,6 +1077,10 @@ extern std::unique_ptr<FileOperations> CreateXpcFileOperations();
 // comparison or fallback when the helper isn't installable (older
 // macOS, sandbox refuses SMAppService registration, etc.).
 std::unique_ptr<FileOperations> CreatePlatformFileOperations() {
+#ifdef RPI_IMAGER_DISABLE_MACOS_HELPER
+  // Built without the helper (ZFlash default): there is nothing to talk to.
+  return std::make_unique<MacOSFileOperations>();
+#endif
   const char* legacy = std::getenv("RPI_IMAGER_USE_LEGACY_AUTHOPEN");
   if (legacy && legacy[0] == '1') {
     return std::make_unique<MacOSFileOperations>();

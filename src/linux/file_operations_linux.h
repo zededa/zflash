@@ -139,6 +139,11 @@ class LinuxFileOperations : public FileOperations {
   // from the GUI thread (DownloadThread::cancelDownload) or the watchdog, so
   // every SQ access takes this lock. Lock order: sq_mutex_, then pending_mutex_.
   std::mutex sq_mutex_;
+  // The thread that submits the io_uring writes. io_uring's completion queue
+  // has a single consumer, so this is the only thread PollAsyncCompletions()
+  // reaps for; calls from any other thread stay no-ops. Recorded on every
+  // submission, and read from other threads, hence atomic.
+  std::atomic<std::thread::id> cq_owner_thread_{};
   
   // Note: write_latency_stats_ is inherited from FileOperations base class
 

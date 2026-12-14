@@ -383,9 +383,8 @@ static inline void _checkResult(int r, struct archive *a)
 {
     if (r <= ARCHIVE_FAILED)
     {
-        // Fatal
-        const char *reason = archive_error_string(a);
-        throw runtime_error(reason ? reason : "Cannot read the archive header");
+        const char *why = archive_error_string(a);
+        throw runtime_error(why ? why : "libarchive operation failed");
     }
     if (r < ARCHIVE_OK)
     {
@@ -406,13 +405,14 @@ void DownloadExtractThread::extractImageRun()
 
     archive_read_support_filter_all(a);   // decompress gz, xz, bz2, zstd, lz4, etc.
     archive_read_support_format_zip(a);   // .zip archives containing disk images
+    archive_read_support_format_tar(a);   // .tar(.xz, ...) archives containing disk images
     archive_read_support_format_raw(a);   // raw images: .raw, .img, .iso (catch-all fallback)
     // NOTE: archive_read_support_format_all() is intentionally NOT called here.
     // format_all includes ISO 9660, which causes libarchive to "extract" .iso files
     // entry-by-entry instead of writing the raw binary to the USB device. The first
     // ISO 9660 directory entry returns 0 bytes, which breaks the write loop immediately
     // and emits success() with nothing written. Using format_zip + format_raw gives
-    // correct behaviour: ZIP archives are extracted, everything else (including .iso
+    // correct behaviour: ZIP and tar archives are extracted, everything else (including .iso
     // and .raw) is passed through as raw binary via the format_raw fallback.
     
     // Configure decompression options for optimal performance
@@ -431,6 +431,28 @@ void DownloadExtractThread::extractImageRun()
         if (QUrl::fromEncoded(_url).path().endsWith(QStringLiteral(".zst"), Qt::CaseInsensitive)
             && archive_filter_code(a, 0) != ARCHIVE_FILTER_ZSTD)
             throw runtime_error(tr("Expected a Zstandard image. Check the file and try again.").toStdString());
+
+        // Walk past entries that are known to hold nothing, to reach the one
+        // that holds the image.
+        //
+        // An archive built by zipping a folder -- which is how a folder
+        // normally gets zipped, from Finder, Explorer or the command line --
+        // begins with an entry for the folder itself, and a directory entry
+        // has no contents. Reading straight from the first entry therefore
+        // read nothing, and the write finished reporting success having put
+        // not one byte on the card.
+        while (r == ARCHIVE_OK && archive_entry_size_is_set(entry)
+               && archive_entry_size(entry) == 0)
+        {
+            r = archive_read_next_header(a, &entry);
+            _checkResult(r, a);
+        }
+
+        // Nothing in the archive holds anything. Writing an empty card and
+        // calling it a success is the one outcome the user cannot recover
+        // from, because nothing tells them to try again.
+        if (r != ARCHIVE_OK)
+            throw runtime_error(tr("This archive does not contain an image to write.").toStdString());
 
         // Log the compression filter(s) being used for diagnostics
         _logCompressionFilters(a);

@@ -3,8 +3,6 @@
  * Copyright (C) 2025 Raspberry Pi Ltd
  */
 
-pragma ComponentBehavior: Bound
-
 import QtCore
 import QtQuick
 import QtQuick.Controls
@@ -25,24 +23,10 @@ BaseDialog {
     property string savedTheme: "system"
     property string savedIcon: "default"
 
-    // True while a write is in progress. Used to gate actions that don't make
-    // sense mid-write (e.g. clearing saved customisation). Mirrors the
-    // definition in WizardContainer/WritingStep.
-    readonly property bool isWriting: {
-        var s = ImageWriterSingleton.writeState
-        return s === ImageWriterSingleton.Preparing || s === ImageWriterSingleton.Writing ||
-               s === ImageWriterSingleton.Verifying || s === ImageWriterSingleton.Finalizing ||
-               s === ImageWriterSingleton.Cancelling
-    }
-
     // Custom escape handling
     function escapePressed() {
         popup.close()
     }
-
-    // Keep the Tab focus chain in sync if a write starts/finishes while the
-    // dialog is open — the Clear button enters/leaves the order with it.
-    onIsWritingChanged: requestFocusRebuild()
 
     // Dynamic width that updates when language/text changes
     implicitWidth: Math.max(
@@ -56,7 +40,7 @@ BaseDialog {
         // Register focus groups
         registerFocusGroup("header", function(){
             // Only include header text when screen reader is active (otherwise it's not focusable)
-            if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
+            if (popup.imageWriter && popup.imageWriter.isScreenReaderActive()) {
                 return [headerText]
             }
             return []
@@ -70,7 +54,7 @@ BaseDialog {
     }
 
     // Header
-    FocusableHeading {
+    Text {
         id: headerText
         text: popup.title
         font.pointSize: Math.round(20 * Style.fontScale)
@@ -168,14 +152,13 @@ BaseDialog {
     // Version display - only shown when window has no decorations (no title bar)
     Text {
         id: versionText
-        textFormat: Text.PlainText
-        text: qsTr("Version: %1").arg(ImageWriterSingleton.constantVersion())
+        text: qsTr("Version: %1").arg(imageWriter.constantVersion())
         font.pointSize: Style.fontSizeCaption
         font.family: Style.fontFamily
         color: Style.textDescriptionColor
         Layout.fillWidth: true
         horizontalAlignment: Text.AlignHCenter
-        visible: !ImageWriterSingleton.hasWindowDecorations()
+        visible: !imageWriter.hasWindowDecorations()
         Layout.bottomMargin: Style.spacingSmall
     }
 
@@ -239,7 +222,7 @@ BaseDialog {
     // Confirmation dialog for disabling warnings
     BaseDialog {
         id: confirmDisableWarnings
-        objectName: "confirmDisableWarningsDialog"
+        imageWriter: popup.imageWriter
         parent: popup.contentItem
         anchors.centerIn: parent
 
@@ -262,7 +245,7 @@ BaseDialog {
         Component.onCompleted: {
             registerFocusGroup("content", function(){ 
                 // Only include text elements when screen reader is active (otherwise they're not focusable)
-                if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
+                if (popup.imageWriter && popup.imageWriter.isScreenReaderActive()) {
                     return [confirmTitleText, confirmDescriptionText]
                 }
                 return []
@@ -273,7 +256,7 @@ BaseDialog {
         }
 
         // Dialog content
-        FocusableHeading {
+        Text {
             id: confirmTitleText
             text: qsTr("Disable warnings?")
             font.pointSize: Style.fontSizeHeading
@@ -281,9 +264,14 @@ BaseDialog {
             font.weight: Style.fontWeightSemiBold
             color: Style.formLabelColor
             Layout.fillWidth: true
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
+            Accessible.focusable: popup.imageWriter ? popup.imageWriter.isScreenReaderActive() : false
+            focusPolicy: (popup.imageWriter && popup.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
+            activeFocusOnTab: popup.imageWriter ? popup.imageWriter.isScreenReaderActive() : false
         }
 
-        FocusableText {
+        Text {
             id: confirmDescriptionText
             textFormat: Text.StyledText
             wrapMode: Text.WordWrap
@@ -294,6 +282,9 @@ BaseDialog {
             text: qsTr("If you disable warnings, ZFlash will <b>not show confirmation prompts before writing images</b>. You will still be required to <b>type the exact name</b> when selecting a system drive.")
             Accessible.role: Accessible.StaticText
             Accessible.name: text.replace(/<[^>]+>/g, '')  // Strip HTML tags for accessibility
+            Accessible.focusable: popup.imageWriter ? popup.imageWriter.isScreenReaderActive() : false
+            focusPolicy: (popup.imageWriter && popup.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
+            activeFocusOnTab: popup.imageWriter ? popup.imageWriter.isScreenReaderActive() : false
         }
 
         ImDialogActions {
@@ -306,7 +297,6 @@ BaseDialog {
 
             ImButtonRed {
                 id: confirmDisableButton
-                objectName: "confirmDisableWarningsButton"
                 text: qsTr("Disable warnings")
                 accessibleDescription: qsTr("Disable confirmation prompts before writing images, requiring only exact name entry for system drives")
                 onClicked: {

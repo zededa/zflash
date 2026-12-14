@@ -947,7 +947,8 @@ embedded_deploy_lib_closure() {
 #
 # Imager's QML imports, and nothing more, are:
 #   QtQuick, QtQuick.Controls, QtQuick.Controls.Material, QtQuick.Layouts,
-#   QtQuick.Window, QtCore, QtQml, Qt.labs.folderlistmodel
+#   QtQuick.Window, QtQuick.Effects, QtQuick.Shapes, QtQuick.Templates,
+#   QtCore, QtQml, Qt.labs.folderlistmodel
 # Re-derive with:
 #   grep -rhoE '^\s*import\s+[A-Za-z0-9_.]+' --include='*.qml' src/ | sort -u
 #
@@ -971,7 +972,9 @@ prune_qml_to_imports() {
 	rm -f "$_libdir/libQt6QuickControls2WindowsStyleImpl.so"*
 
 	# Modules the UI never imports.
-	for _mod in QtQuick/Effects QtQuick/Particles QtQuick/Shapes \
+	# ZFlash imports QtQuick.Effects (dialog blur) and QtQuick.Shapes (ImIcon),
+	# so those two stay.
+	for _mod in QtQuick/Particles \
 		QtQuick/Timeline QtQuick/VectorImage \
 		QtQml/WorkerScript QtQml/XmlListModel
 	do
@@ -987,8 +990,7 @@ prune_qml_to_imports() {
 	# libQt6QmlWorkerScript is deliberately NOT in this list: libQt6QmlMeta
 	# links it directly, so it is required even though QtQml/WorkerScript is
 	# not imported. Re-run the check above before adding anything here.
-	for _lib in QuickEffects QuickParticles \
-		QuickShapes QuickShapesDesignHelpers \
+	for _lib in QuickParticles \
 		QuickTimeline QuickTimelineBlendTrees \
 		QuickVectorImage QuickVectorImageGenerator QuickVectorImageHelpers \
 		QmlXmlListModel

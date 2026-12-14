@@ -23,7 +23,7 @@ import RpiImager
 WizardStepBase {
     id: root
 
-    required property ImageWriter imageWriter
+    required property var imageWriter
     required property var wizardContainer
 
     title: qsTr("Configure your device")

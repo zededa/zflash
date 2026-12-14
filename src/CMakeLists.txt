@@ -30,6 +30,31 @@ endif()
 
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Which macOS architectures to build for")
 
+# Nothing in a compile command names the macOS SDK: CMAKE_OSX_SYSROOT is left
+# empty, so no -isysroot is emitted and clang resolves the SDK itself. An OS
+# upgrade therefore changes no command line, nothing rebuilds, and the tree goes
+# on linking objects built against the old SDK beside ones built against the new
+# -- a "conflicting values" warning per object, and a mixed build nobody chose.
+# The build system cannot notice this, so notice it here.
+if(APPLE)
+    execute_process(COMMAND xcrun --show-sdk-version
+                    OUTPUT_VARIABLE RPI_IMAGER_SDK_VERSION
+                    OUTPUT_STRIP_TRAILING_WHITESPACE
+                    ERROR_QUIET)
+    if(RPI_IMAGER_SDK_VERSION)
+        if(DEFINED RPI_IMAGER_CONFIGURED_SDK AND
+           NOT RPI_IMAGER_SDK_VERSION STREQUAL RPI_IMAGER_CONFIGURED_SDK)
+            message(FATAL_ERROR
+                "macOS SDK changed since this build tree was configured "
+                "(${RPI_IMAGER_CONFIGURED_SDK} -> ${RPI_IMAGER_SDK_VERSION}). "
+                "Delete the build directory and configure again -- the build "
+                "system cannot see the SDK, so it will not rebuild for it.")
+        endif()
+        set(RPI_IMAGER_CONFIGURED_SDK "${RPI_IMAGER_SDK_VERSION}" CACHE INTERNAL
+            "macOS SDK version this build tree was configured against")
+    endif()
+endif()
+
 project(ZFlash LANGUAGES CXX C)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -354,23 +379,17 @@ endif()
 # Bundled libusb (for rpiboot Compute Module support)
 include(dependencies/libusb.cmake)
 
-# Add dependencies
-if (APPLE)
-    include(mac/Platform.cmake)
-elseif (UNIX)
-    include(linux/Platform.cmake)
-elseif (WIN32)
-    include(windows/Platform.cmake)
-endif()
-
-include_directories(BEFORE .)
-
 # Native Windows privileged helper (phase 3; design doc §14). Built by default;
 # set RPI_IMAGER_DISABLE_WINDOWS_HELPER=ON to omit rpi-imager-writer.exe, the
 # WindowsUacBackend, and the WindowsHelperFileOperations adapter. Opt out at
 # runtime with RPI_IMAGER_USE_LEGACY_INPROCESS=1 or RPI_IMAGER_USE_WINDOWS_HELPER=0.
+#
+# ZFlash: OFF upstream, ON here. The helpers authenticate their client by
+# Raspberry Pi's signing identity, so ZFlash writes in-process instead: the
+# app runs elevated (requireAdministrator on Windows, sudo/pkexec on Linux,
+# authopen on macOS), as Raspberry Pi Imager 2.0 did.
 option(RPI_IMAGER_DISABLE_WINDOWS_HELPER
-    "Omit the native Windows privileged helper (rpi-imager-writer, UAC backend)" OFF)
+    "Omit the native Windows privileged helper (rpi-imager-writer, UAC backend)" ON)
 
 # Native Linux privileged helper (phase 2; design doc §12). Built by default;
 # set RPI_IMAGER_DISABLE_LINUX_HELPER=ON to omit LinuxPolkitBackend and
@@ -378,7 +397,15 @@ option(RPI_IMAGER_DISABLE_WINDOWS_HELPER
 # compiled on Linux. Opt out at runtime with RPI_IMAGER_USE_LEGACY_INPROCESS=1
 # or RPI_IMAGER_USE_LINUX_HELPER=0.
 option(RPI_IMAGER_DISABLE_LINUX_HELPER
-    "Omit the native Linux privileged helper (rpi-imager-writer, polkit backend)" OFF)
+    "Omit the native Linux privileged helper (rpi-imager-writer, polkit backend)" ON)
+
+# macOS SMAppService helper. Upstream always builds it; ZFlash leaves it out by
+# default and opens devices through authopen in-process instead.
+option(RPI_IMAGER_DISABLE_MACOS_HELPER
+    "Omit the macOS privileged helper (rpi-imager-writer, XPC backend)" ON)
+if(APPLE AND RPI_IMAGER_DISABLE_MACOS_HELPER)
+    add_compile_definitions(RPI_IMAGER_DISABLE_MACOS_HELPER)
+endif()
 
 # Migrate deprecated ENABLE_* cache entries from older configure runs.
 if(DEFINED CACHE{RPI_IMAGER_ENABLE_WINDOWS_HELPER})
@@ -401,6 +428,18 @@ if(DEFINED CACHE{RPI_IMAGER_ENABLE_LINUX_HELPER})
     endif()
     unset(RPI_IMAGER_ENABLE_LINUX_HELPER CACHE)
 endif()
+
+# Add dependencies
+if (APPLE)
+    include(mac/Platform.cmake)
+elseif (UNIX)
+    include(linux/Platform.cmake)
+elseif (WIN32)
+    include(windows/Platform.cmake)
+endif()
+
+include_directories(BEFORE .)
+
 
 # Shipping identity (publisher org, Windows client exe name, …). Shared by C++
 # (rpi_imager_identity.h), VERSIONINFO, and the Inno Setup template. Included
@@ -451,9 +490,29 @@ set(SOURCES_BASE ${PLATFORM_SOURCES} "main.cpp"
     "drivelistitem.cpp" "drivelistmodel.cpp" "drivelistmodelpollthread.cpp" "downloadthread.cpp" "downloadextractthread.cpp"
     "devicewrapper.cpp" "devicewrapperblockcacheentry.cpp" "devicewrapperpartition.cpp" "devicewrapperfatpartition.cpp"
     "driveformatthread.cpp" "localfileextractthread.cpp" "dependencies/sha256crypt/sha256crypt.c" "cli.cpp"
-    "disk_formatter.cpp" "file_operations.cpp" "cachemanager.cpp" "systemmemorymanager.cpp" "imageadvancedoptions.cpp"
-    "customization_generator.cpp" "eveconfigurator.cpp" "evereleasefetcher.cpp" "platformhelper.cpp" "suspend_inhibitor.cpp" "secureboot.cpp" "asynccachewriter.cpp" "ringbuffer.cpp"
-    "performancestats.cpp" "curlnetworkconfig.cpp" "curlfetcher.cpp" "writeprogresswatchdog.cpp")
+    "disk_formatter.cpp" "bootimgcreator.cpp" "file_operations.cpp" "cachemanager.cpp" "systemmemorymanager.cpp" "imageadvancedoptions.cpp"
+    "customization_generator.cpp" "eveconfigurator.cpp" "evereleasefetcher.cpp" "platformhelper.cpp" "suspend_inhibitor.cpp" "secureboot.cpp" "secureboot_crypto_common.cpp" "asynccachewriter.cpp" "ringbuffer.cpp"
+    "performancestats.cpp" "curlnetworkconfig.cpp" "curlfetcher.cpp" "writeprogresswatchdog.cpp"
+    "oslistparser.cpp" "imagesizeparser.cpp" "model_row_diff.cpp" "network_poll_action.cpp" "github_keys.cpp" "connect_device_signin.cpp" "dependencies/qrcodegen/qrcodegen.cpp" "eeprom_repo_override.cpp"
+    "local_shim_backend.cpp" "privileged_io_glue.cpp"
+    "privileged_helper_diagnostic.cpp"
+    "file_operations_benchmark.cpp")
+
+rpi_imager_sbom_add_component(qrcodegen
+    NAME "QR Code generator library (C++)"
+    SUPPLIER "Project Nayuki"
+    VCS_URL "https://github.com/nayuki/QR-Code-generator.git"
+    COMMIT "3c6d0b3cefb4"
+    LICENSE "MIT"
+    PURL "pkg:github/nayuki/QR-Code-generator@3c6d0b3cefb4"
+    ORIGIN "source copy in src/dependencies/qrcodegen")
+rpi_imager_sbom_add_component(sha256crypt
+    NAME "SHA-crypt (SHA-256)"
+    SUPPLIER "Person: Ulrich Drepper"
+    DOWNLOAD_LOCATION "https://www.akkadia.org/drepper/SHA-crypt.txt"
+    LICENSE "LicenseRef-Public-Domain"
+    LICENSE_TEXT "Released into the public domain by its author."
+    ORIGIN "source copy in src/dependencies/sha256crypt")
 
 # Add GUI-specific sources only for non-CLI builds
 if(BUILD_CLI_ONLY)
@@ -632,23 +691,6 @@ if(GENERATE_COUNTRIES_FROM_REGDB)
         DESCRIPTION "Country list from db.txt at build time, or the source-tree list when the download fails")
 endif()
 
-option(GENERATE_CAPITAL_CITIES "Generate capital cities list from REST Countries API" OFF)
-
-if(GENERATE_CAPITAL_CITIES)
-    set(REST_COUNTRIES_URL "https://restcountries.com/v3.1/all?fields=name,capital,cca2,timezones")
-
-    # The generator script handles fallback internally - it downloads from API
-    # and falls back to the source file if the download fails (offline builds)
-    add_generated_resource_with_fallback(GENERATED_CAPITAL_CITIES_QRC GENERATE_CAPITAL_CITIES_TGT capital-cities
-        ${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateCapitalCities.cmake
-        capital-cities_generated.txt capital-cities.txt
-        ${CMAKE_CURRENT_SOURCE_DIR}/capital-cities.txt
-        EXTRA_CMAKE_ARGS 
-            -DAPI_URL=${REST_COUNTRIES_URL}
-            -DKEYMAP_FILE=${CMAKE_CURRENT_SOURCE_DIR}/keymap-layouts.txt
-    )
-    list(APPEND SOURCES "${GENERATED_CAPITAL_CITIES_QRC}")
-endif()
 # Create the application target before tools reference it
 if (WIN32)
     # Adding WIN32 prevents a console window being opened on Windows
@@ -756,6 +798,8 @@ if(NOT BUILD_CLI_ONLY)
         qmlcomponents/ImSuggestField.qml
         qmlcomponents/ImFileRow.qml
         qmlcomponents/ImSection.qml
+        qmlcomponents/FocusableText.qml
+        qmlcomponents/FocusableHeading.qml
         qmlcomponents/ImFileDialog.qml
         qmlcomponents/ImSaveFileDialog.qml
         qmlcomponents/ImRadioButton.qml
@@ -781,6 +825,8 @@ if(NOT BUILD_CLI_ONLY)
         wizard/components/WizardFormLabel.qml
         wizard/components/WizardFormGrid.qml
         wizard/components/WizardDescriptionText.qml
+        wizard/components/SshKeyManager.qml
+        wizard/components/QrCode.qml
     )
 
     set_source_files_properties(Style.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -877,7 +923,7 @@ endif()
 # wire the post-build copy here, after the main rpi-imager target
 # exists, because POST_BUILD on rpi-imager-writer doesn't fire when
 # the helper itself is up-to-date.
-if(APPLE AND TARGET rpi-imager-writer)
+if(APPLE AND TARGET rpi-imager-writer AND NOT RPI_IMAGER_DISABLE_MACOS_HELPER)
     add_dependencies(${PROJECT_NAME} rpi-imager-writer)
 
     # Bundle copy. Earlier shape attached this as a POST_BUILD of

@@ -232,14 +232,13 @@ fi
 
 # Add Qt path to CMake flags
 CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DQt6_ROOT=$QT_DIR -DRPI_IMAGER_SHARED_COMPRESSION_LIBS=ON"
-if [ -n "${RPI_IMAGER_TRUSTED_APPIMAGE_KEY_FINGERPRINTS:-}" ]; then
-    CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DRPI_IMAGER_TRUSTED_APPIMAGE_KEY_FINGERPRINTS=${RPI_IMAGER_TRUSTED_APPIMAGE_KEY_FINGERPRINTS}"
-fi
-
 # Propagate an explicit version override into the build so the compiled-in
 # version string matches the AppImage filename.
 if [ -n "$IMAGER_VERSION_OVERRIDE" ]; then
     CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DIMAGER_VERSION_OVERRIDE=$IMAGER_VERSION_OVERRIDE"
+fi
+if [ -n "${RPI_IMAGER_TRUSTED_APPIMAGE_KEY_FINGERPRINTS:-}" ]; then
+    CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DRPI_IMAGER_TRUSTED_APPIMAGE_KEY_FINGERPRINTS=${RPI_IMAGER_TRUSTED_APPIMAGE_KEY_FINGERPRINTS}"
 fi
 
 # shellcheck disable=SC2086
@@ -453,27 +452,29 @@ export APPIMAGE_EXTRACT_AND_RUN=1
     --verbosity=0
 fi
 
-# Rename the output file from linuxdeploy's default name to our versioned name
-# linuxdeploy creates: ZFlash-${ARCH}.AppImage (based on Name= in desktop file)
-LINUXDEPLOY_OUTPUT="ZFlash-${ARCH}.AppImage"
-if [ -f "$LINUXDEPLOY_OUTPUT" ]; then
-    echo "Renaming '$LINUXDEPLOY_OUTPUT' to '$(basename "$OUTPUT_FILE")'"
-    mv "$LINUXDEPLOY_OUTPUT" "$OUTPUT_FILE"
-elif [ -f "$OUTPUT_FILE" ]; then
-    echo "Output file already exists: $OUTPUT_FILE"
+if [ "$APPIMAGE_PACKAGING" != pack ]; then
+    install_own_shared_libs "$PWD/$BUILD_DIR" "$APPDIR/usr" || exit 1
+    sbom_package_tree "$APPDIR" "$PWD/$BUILD_DIR" \
+        "$APPDIR/usr/share/doc/rpi-imager/sbom" || exit 1
+fi
+
+if [ "$APPIMAGE_PACKAGING" = build ]; then
+    prepare_appdir_for_appimagetool "$APPDIR" com.raspberrypi.rpi-imager
+    echo "create-appimage: build stage complete (AppDir at $APPDIR)"
+    exit 0
+fi
+
+# Create the AppImage
+echo "Creating AppImage..."
+rm -f "$PWD/rpi-imager-desktop-$ARCH.AppImage"
+rm -f "$PWD/rpi-imager-$ARCH.AppImage"
+
+if [ -n "${APPIMAGETOOL:-}" ] && [ -f "$APPIMAGETOOL" ]; then
+    appimage_pack_with_tool "$APPIMAGETOOL" "$APPDIR" "$OUTPUT_FILE" \
+        "$ARCH" "$TOOL_ARCH" com.raspberrypi.rpi-imager || exit 1
 else
-    # Fallback: linuxdeploy derives the name from the desktop Name= field, so
-    # pick up whatever *.AppImage it produced in the current directory (the
-    # downloaded linuxdeploy tools live in $TOOLS_DIR, not here).
-    echo "Expected '$LINUXDEPLOY_OUTPUT' not found; searching for produced AppImage..."
-    PRODUCED=$(find . -maxdepth 1 -type f -name '*.AppImage' | head -n 1)
-    if [ -n "$PRODUCED" ]; then
-        echo "Renaming '$PRODUCED' to '$(basename "$OUTPUT_FILE")'"
-        mv "$PRODUCED" "$OUTPUT_FILE"
-    else
-        echo "Warning: no AppImage produced by linuxdeploy"
-        ls -la ./*.AppImage 2>/dev/null || true
-    fi
+    echo "Error: no AppImage tooling available for $ARCH" >&2
+    exit 1
 fi
 
 echo "AppImage created at $OUTPUT_FILE"

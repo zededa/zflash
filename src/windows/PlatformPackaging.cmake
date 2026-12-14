@@ -49,12 +49,6 @@ if (IMAGER_SIGNED_APP)
         message(FATAL_ERROR "Unable to locate signtool.exe used for code signing")
     endif()
 
-    set(_IMAGER_SIGNTOOL_CERT_ARGS /a)
-    if(IMAGER_SIGNING_CERT_SHA1 AND NOT IMAGER_SIGNING_CERT_SHA1 STREQUAL "")
-        set(_IMAGER_SIGNTOOL_CERT_ARGS /sha1 "${IMAGER_SIGNING_CERT_SHA1}")
-        message(STATUS "signtool will use certificate SHA-1 ${IMAGER_SIGNING_CERT_SHA1}")
-    endif()
-
     add_definitions(-DSIGNTOOL="${SIGNTOOL}")
 
     # signtool arguments, shared by the post-build steps and the installer
@@ -173,8 +167,7 @@ if(NOT RPI_IMAGER_DISABLE_WINDOWS_HELPER AND TARGET rpi-imager-writer)
     set(_sign_staged_writer)
     if(IMAGER_SIGNED_APP)
         set(_sign_staged_writer
-            COMMAND "${SIGNTOOL}" sign /tr http://timestamp.digicert.com /td sha256 /fd sha256
-                    ${_IMAGER_SIGNTOOL_CERT_ARGS} "${_staged_writer}")
+            COMMAND "${SIGNTOOL}" ${SIGNTOOL_ARGS} "${_staged_writer}")
     endif()
     add_custom_command(OUTPUT "${_staged_writer}"
         COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:rpi-imager-writer>" "${_staged_writer}"
@@ -192,16 +185,17 @@ add_custom_command(TARGET ${PROJECT_NAME}
 
 # windeployqt's --no-* flags miss whole styles, and --qmldir also scans
 # src/test/qml, so QtTest comes along. Nothing kept links the DLLs listed here.
+# ZFlash keeps QtQuick.Effects (dialog blur) and QtQuick.Shapes (ImIcon).
 set(_unused_qt
     qml/QtQuick/Controls/FluentWinUI3 qml/QtQuick/Controls/Windows
     qml/QtQuick/Controls/Fusion qml/QtQuick/Controls/Imagine
     qml/QtQuick/Controls/Universal qml/QtQuick/NativeStyle
-    qml/QtQuick/Dialogs qml/QtQuick/Effects qml/QtQuick/Shapes
+    qml/QtQuick/Dialogs
     qml/QtQuick/VectorImage qml/QtTest
     generic platforminputcontexts vectorimageformats opengl32sw.dll
     Qt6QuickControls2FluentWinUI3.dll Qt6QuickControls2Windows.dll
     Qt6QuickNativeStyle.dll Qt6QuickDialogs2.dll Qt6QuickDialogs2QuickImpl.dll
-    Qt6QuickDialogs2Utils.dll Qt6QuickEffects.dll Qt6QuickShapes.dll
+    Qt6QuickDialogs2Utils.dll
     Qt6QuickVectorImage.dll Qt6QuickVectorImageGenerator.dll
     Qt6Lottie.dll Qt6LottieVectorImageGenerator.dll
     Qt6QuickTest.dll Qt6Test.dll Qt6VirtualKeyboard.dll)
@@ -249,13 +243,6 @@ if(ENABLE_INNO_INSTALLER)
 
     if(INNO_COMPILER)
         if(IMAGER_SIGNED_APP)
-            if(IMAGER_SIGNING_CERT_SHA1 AND NOT IMAGER_SIGNING_CERT_SHA1 STREQUAL "")
-                set(_INNO_SIGNTOOL_ARGS
-                    "${SIGNTOOL} sign /tr http://timestamp.digicert.com /td sha256 /fd sha256 /sha1 ${IMAGER_SIGNING_CERT_SHA1} $p")
-            else()
-                set(_INNO_SIGNTOOL_ARGS
-                    "${SIGNTOOL} sign /tr http://timestamp.digicert.com /td sha256 /fd sha256 /a $p")
-            endif()
             add_custom_target(inno_installer
                 COMMAND "${INNO_COMPILER}" "${CMAKE_CURRENT_BINARY_DIR}/rpi-imager.iss" "/DSIGNING_ENABLED" "/Ssign=${SIGNTOOL} ${SIGNTOOL_ARGS_STR} $p"
                 DEPENDS ${PROJECT_NAME} "${CMAKE_CURRENT_BINARY_DIR}/rpi-imager.iss"
@@ -311,10 +298,18 @@ endif()
 # Resource file and manifest: generated at build time so version stays
 # in sync with the binary even without a re-configure.
 # Manifest must be generated before the .rc (which embeds it via RT_MANIFEST)
+# Without the privileged helper nothing else can open the drive for us, so the
+# app itself has to start elevated, as Raspberry Pi Imager 2.0 did.
+if(RPI_IMAGER_DISABLE_WINDOWS_HELPER)
+    set(_imager_execution_level "requireAdministrator")
+else()
+    set(_imager_execution_level "asInvoker")
+endif()
 add_custom_command(
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/rpi-imager.manifest"
     COMMAND ${CMAKE_COMMAND}
         -DVERSION_VARS_FILE=${IMAGER_VERSION_VARS}
+        -DRPI_IMAGER_EXECUTION_LEVEL=${_imager_execution_level}
         -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/windows/rpi-imager.manifest.in
         -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/rpi-imager.manifest
         -P ${CONFIGURE_VERSIONED_SCRIPT}

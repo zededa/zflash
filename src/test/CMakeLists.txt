@@ -1,6 +1,15 @@
 # Test configuration for rpi-imager
 # Uses Catch2 and CTest for testing
 
+# ZFlash builds without the generated timezone and country lists (they feed
+# Raspberry Pi OS customisation only), so tell app_resources.h which exist.
+if(GENERATE_TIMEZONES_FROM_IANA)
+    add_compile_definitions(RPI_TEST_HAVE_TIMEZONES_QRC)
+endif()
+if(GENERATE_COUNTRIES_FROM_REGDB)
+    add_compile_definitions(RPI_TEST_HAVE_COUNTRIES_QRC)
+endif()
+
 # Fetch Catch2 for testing
 include(FetchContent)
 
@@ -2823,6 +2832,7 @@ find_package(Qt6 QUIET COMPONENTS QuickTest)
 # secure-boot helpers -- so both targets below share the list.
 set(RPI_DOWNLOAD_PIPELINE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../downloadthread.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../eveconfigurator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../devicewrapper.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../devicewrapperpartition.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../devicewrapperblockcacheentry.cpp
@@ -3927,46 +3937,6 @@ target_compile_definitions(secure_boot_provisioner_test PRIVATE
 add_dependencies(secure_boot_provisioner_test fake_openssl_probe)
 
 rpi_discover_tests(secure_boot_provisioner_test)
-
-# ============================================================================
-# DownloadStatsTelemetry
-# ============================================================================
-# Reports which image was written. Two properties matter more than the
-# reporting: it must send nothing when the user has opted out, and it must
-# never be able to fail a write -- it runs fire-and-forget after the card is
-# already done.
-#
-# Both are testable without the real endpoint: the opt-out is a QSettings
-# value and the POST goes wherever it is pointed, so a throwaway server on
-# 127.0.0.1 stands in. Nothing here contacts Raspberry Pi, and the settings
-# are scoped to a test-mode file so no case can switch on a developer's real
-# telemetry preference.
-
-add_executable(download_stats_telemetry_test
-    ${CMAKE_CURRENT_SOURCE_DIR}/../downloadstatstelemetry.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/../downloadstatstelemetry.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../curlnetworkconfig.cpp
-    ${PLATFORM_QUIRKS_SRC}
-    download_stats_telemetry_test.cpp
-)
-
-set_target_properties(download_stats_telemetry_test PROPERTIES AUTOMOC ON)
-
-target_include_directories(download_stats_telemetry_test PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/..
-)
-
-target_link_libraries(download_stats_telemetry_test PRIVATE
-    Catch2::Catch2
-    Qt6::Core
-    Qt6::Network
-    CURL::libcurl
-)
-rpi_link_platform_backends(download_stats_telemetry_test)
-
-target_compile_features(download_stats_telemetry_test PRIVATE cxx_std_20)
-
-rpi_discover_tests(download_stats_telemetry_test)
 
 # ============================================================================
 # ConnectDeviceRegistrar

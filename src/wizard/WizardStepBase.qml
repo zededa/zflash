@@ -3,10 +3,9 @@
  * Copyright (C) 2025 Raspberry Pi Ltd
  */
 
-pragma ComponentBehavior: Bound
-
 import QtQuick
 import QtQuick.Window
+import QtQuick.Controls
 import QtQuick.Layouts
 import "../qmlcomponents"
 
@@ -73,7 +72,7 @@ FocusScope {
     onAppOptionsButtonChanged: {
         // Rebuild navigation when App Options button is connected
         if (appOptionsButton) {
-            requestFocusRebuild()
+            Qt.callLater(rebuildFocusOrder)
         }
     }
 
@@ -81,21 +80,7 @@ FocusScope {
     property var _focusGroups: []
     // Flattened focus items after composition
     property var _focusableItems: []
-
-    // Coalesce bursts of focus-order rebuilds (e.g. the many registerFocusGroup
-    // calls during construction) into a single rebuild at end of the event loop.
-    // Use for fire-and-forget triggers; call rebuildFocusOrder() directly where the
-    // result (initialFocusItem / _focusableItems) is read synchronously.
-    property bool _focusRebuildPending: false
-    function requestFocusRebuild() {
-        if (_focusRebuildPending) return
-        _focusRebuildPending = true
-        Qt.callLater(_flushFocusRebuild)
-    }
-    function _flushFocusRebuild() {
-        if (_focusRebuildPending) rebuildFocusOrder()
-    }
-
+    
     signal nextClicked()
     signal backClicked()
     signal skipClicked()
@@ -155,9 +140,9 @@ FocusScope {
                 Accessible.role: Accessible.StaticText
                 Accessible.name: root.subtitle
                 Accessible.ignored: false
-                Accessible.focusable: ImageWriterSingleton ? ImageWriterSingleton.screenReaderActive : false
-                focusPolicy: (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) ? Qt.TabFocus : Qt.NoFocus
-                activeFocusOnTab: ImageWriterSingleton ? ImageWriterSingleton.screenReaderActive : false
+                Accessible.focusable: root.imageWriter ? root.imageWriter.isScreenReaderActive() : false
+                focusPolicy: (root.imageWriter && root.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
+                activeFocusOnTab: root.imageWriter ? root.imageWriter.isScreenReaderActive() : false
             }
         }
         
@@ -182,29 +167,19 @@ FocusScope {
         RowLayout {
             id: buttonRow
             Layout.fillWidth: true
-            // Gaps are left margins instead, so the spacer costs no gap of its
-            // own: the narrowest embedded canvas has just room for the buttons
-            spacing: 0
+            spacing: Style.spacingSmall
             
             // Embedded mode network info on the left
             Text {
                 id: networkInfoLabel
-                textFormat: Text.PlainText
                 text: root.networkInfoText
                 font.pointSize: Style.fontSizeCaption
                 font.family: Style.fontFamily
                 color: Style.textDescriptionColor
-                visible: ImageWriterSingleton && ImageWriterSingleton.isEmbeddedMode() && root.networkInfoText.length > 0
+                visible: root.imageWriter && root.imageWriter.isEmbeddedMode() && root.networkInfoText.length > 0
                 Layout.alignment: Qt.AlignVCenter
                 elide: Text.ElideRight
-                // A Text the layout cannot shrink pushed Next off a 4:3 panel.
-                // The buttons get their width first; the label takes what
-                // remains, ahead of the spacer, up to its natural width.
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                Layout.preferredWidth: 0
-                Layout.maximumWidth: Math.ceil(implicitWidth)
-                Layout.horizontalStretchFactor: 100
+                Layout.maximumWidth: parent.width * 0.4  // Don't let it take up too much space
             }
             
             RowLayout {
@@ -223,8 +198,6 @@ FocusScope {
             RowLayout {
                 id: customButtonArea
                 Layout.fillWidth: true
-                Layout.horizontalStretchFactor: 1
-                Layout.leftMargin: networkInfoLabel.visible ? Style.spacingSmall : 0
                 spacing: Style.spacingSmall
                 visible: children.length > 0
             }
@@ -236,12 +209,6 @@ FocusScope {
                 visible: customButtonArea.children.length === 0 && root.showSkipButton
                 enabled: root.skipButtonEnabled
                 accessibleDescription: root.skipButtonAccessibleDescription
-                // Without fillWidth a layout pins the button at its preferred width,
-                // which makes these hints inert and pushes the row's minimum past
-                // the window in wordy translations. Cap growth at the natural width
-                // rounded up, so a fractional content width can't cost the label an
-                // ellipsis it doesn't need.
-                Layout.fillWidth: true
                 Layout.minimumWidth: Style.buttonWidthSkip
                 Layout.maximumWidth: Style.buttonWidthSkip * 1.5  // Allow some growth but cap it
                 onClicked: root.skipClicked()
@@ -326,19 +293,12 @@ FocusScope {
         }
     }
 
-    // Rebuild the Tab order when the screen reader is toggled at runtime: focus
-    // groups include/exclude header and label items based on screenReaderActive.
-    Connections {
-        target: ImageWriterSingleton
-        function onScreenReaderActiveChanged() { root.requestFocusRebuild() }
-    }
-
     Component.onCompleted: {
         // Automatically register header elements (title, subtitle) as first focus group
-        registerFocusGroup("_wizard_header", function(){
+        registerFocusGroup("_wizard_header", function(){ 
             var items = []
             // Only include title/subtitle in focus order when screen reader is active
-            if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
+            if (root.imageWriter && root.imageWriter.isScreenReaderActive()) {
                 if (titleText.visible) items.push(titleText)
                 if (subtitleText.visible) items.push(subtitleText)
             }
@@ -349,7 +309,7 @@ FocusScope {
         
         // Set initial focus based on screen reader state
         var firstFocusTarget = null
-        if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
+        if (root.imageWriter && root.imageWriter.isScreenReaderActive()) {
             // Screen reader active: start at title for full context
             firstFocusTarget = (titleText.visible ? titleText : initialFocusItem)
         } else {
@@ -366,7 +326,7 @@ FocusScope {
         if (visible) {
             // Set initial focus based on screen reader state
             var firstFocusTarget = null
-            if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
+            if (root.imageWriter && root.imageWriter.isScreenReaderActive()) {
                 // Screen reader active: start at title for full context
                 firstFocusTarget = (titleText.visible ? titleText : initialFocusItem)
             } else {
@@ -387,12 +347,12 @@ FocusScope {
         for (var i = 0; i < _focusGroups.length; i++) {
             if (_focusGroups[i].name === name) {
                 _focusGroups[i] = { name: name, getItemsFn: getItemsFn, order: order, enabled: true }
-                requestFocusRebuild()
+                rebuildFocusOrder()
                 return
             }
         }
         _focusGroups.push({ name: name, getItemsFn: getItemsFn, order: order, enabled: true })
-        requestFocusRebuild()
+        rebuildFocusOrder()
     }
 
     function setFocusGroupEnabled(name, enabled) {
@@ -409,7 +369,6 @@ FocusScope {
     // With simplified navigation and no tabbing requirement, this is no longer needed.
 
     function rebuildFocusOrder() {
-        _focusRebuildPending = false   // a synchronous rebuild supersedes any pending debounced one
         // Compose enabled groups by order
         _focusGroups.sort(function(a,b){ return a.order - b.order })
         var items = []
@@ -421,9 +380,7 @@ FocusScope {
             for (var k = 0; k < arr.length; k++) {
                 var it = arr[k]
                 // Skip items that have activeFocusOnTab explicitly set to false (e.g. labels when screen reader inactive)
-                // Disabled ones stay: KeyNavigation passes over them, and leaving
-                // them out kept them unreachable once enabled, with no rebuild
-                if (it && it.visible && typeof it.forceActiveFocus === 'function' && it.activeFocusOnTab !== false) {
+                if (it && it.visible && it.enabled && typeof it.forceActiveFocus === 'function' && it.activeFocusOnTab !== false) {
                     items.push(it)
                 }
             }
@@ -459,13 +416,9 @@ FocusScope {
             }
         }
 
-        // Ensure initialFocusItem set, and that it is still one of the items
-        // the ring actually contains -- see BaseDialog.rebuildFocusOrder()
-        // for why a stale one puts focus on something invisible.
-        var enabledItems = _focusableItems.filter(function(it) { return it.enabled })
-        var firstField = enabledItems.length > 0 ? enabledItems[0] : null
-        if (!initialFocusItem || _focusableItems.indexOf(initialFocusItem) === -1)
-            initialFocusItem = firstField
+        // Ensure initialFocusItem set
+        var firstField = _focusableItems.length > 0 ? _focusableItems[0] : null
+        if (!initialFocusItem) initialFocusItem = firstField
     }
 
     // Helper functions for global Tab navigation fallback
@@ -474,7 +427,7 @@ FocusScope {
             return nextButton.visible && nextButton.enabled ? nextButton : null
         }
 
-        var allFocusable = _focusableItems.filter(function(it) { return it.enabled })
+        var allFocusable = _focusableItems.slice() // copy array
         if (nextButton.visible && nextButton.enabled) allFocusable.push(nextButton)
         if (backButton.visible && backButton.enabled) allFocusable.push(backButton)
         if (skipButton.visible && skipButton.enabled) allFocusable.push(skipButton)
@@ -497,7 +450,7 @@ FocusScope {
             return nextButton.visible && nextButton.enabled ? nextButton : null
         }
 
-        var allFocusable = _focusableItems.filter(function(it) { return it.enabled })
+        var allFocusable = _focusableItems.slice() // copy array
         if (nextButton.visible && nextButton.enabled) allFocusable.push(nextButton)
         if (backButton.visible && backButton.enabled) allFocusable.push(backButton)
         if (skipButton.visible && skipButton.enabled) allFocusable.push(skipButton)

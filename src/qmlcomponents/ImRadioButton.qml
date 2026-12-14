@@ -3,8 +3,6 @@
  * Copyright (C) 2022-2025 Raspberry Pi Ltd
  */
 
-pragma ComponentBehavior: Bound
-
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
@@ -80,7 +78,7 @@ RadioButton {
 
     // Custom square indicator for embedded mode to avoid circular rendering artifacts
     Component.onCompleted: {
-        if (ImageWriterSingleton && ImageWriterSingleton.isEmbeddedMode()) {
+        if (control.imageWriter && control.imageWriter.isEmbeddedMode()) {
             control.indicator = squareIndicatorComponent.createObject(control)
         }
     }
@@ -111,11 +109,15 @@ RadioButton {
     
     // Accessibility properties - combine text with description in name
     Accessible.role: Accessible.RadioButton
-    Accessible.name: CommonStrings.controlAccessibleName(text, accessibleDescription, enabled)
+    Accessible.name: {
+        var name = text
+        var desc = accessibleDescription
+        return desc !== "" ? (name + ", " + desc) : name
+    }
     Accessible.description: ""
     Accessible.checkable: true
     Accessible.checked: checked
-    Accessible.onPressAction: if (control.enabled) control.click()
+    Accessible.onPressAction: click()
     
     // Add visual focus indicator
     Rectangle {
@@ -124,7 +126,7 @@ RadioButton {
         color: Style.transparent
         border.color: control.activeFocus ? Style.focusOutlineColor : Style.transparent
         border.width: Style.focusOutlineWidth
-        radius: Style.cornerRadius(Style.focusOutlineRadius)
+        radius: (control.imageWriter && control.imageWriter.isEmbeddedMode()) ? 0 : Style.focusOutlineRadius
         z: -1
     }
     

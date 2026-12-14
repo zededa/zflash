@@ -9,7 +9,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Templates as T
 import QtQuick.Layouts
-import QtQuick.Window
 import "../qmlcomponents"
 
 import RpiImager
@@ -17,7 +16,7 @@ import RpiImager
 WizardStepBase {
     id: root
     
-    required property ImageWriter imageWriter
+    required property var imageWriter
     required property var wizardContainer
     
     title: qsTr("Choose a destination")
@@ -75,9 +74,10 @@ WizardStepBase {
     // Watch for device removal - when selectedStorageName becomes empty, clear the currentIndex
     // This ensures that when a device is re-inserted, it won't appear highlighted but not actually selected
     Connections {
-        target: root.wizardContainer
+        target: wizardContainer
         function onSelectedStorageNameChanged() {
-            if (!root.wizardContainer.selectedStorageName || root.wizardContainer.selectedStorageName.length === 0) {
+            if (!wizardContainer.selectedStorageName || wizardContainer.selectedStorageName.length === 0) {
+                // Device was removed - clear the visual selection and ensure next button is disabled
                 dstlist.currentIndex = -1
                 root.saveFileError = ""
             }
@@ -87,7 +87,7 @@ WizardStepBase {
     // Watch for drive enumeration errors from the model
     // This handles cases where the OS can't enumerate drives (permissions, driver issues, etc.)
     Connections {
-        target: ImageWriterSingleton ? ImageWriterSingleton.getDriveList() : null
+        target: root.imageWriter ? root.imageWriter.getDriveList() : null
         function onEnumerationError(errorMessage) {
             root.enumerationErrorMessage = errorMessage || ""
             if (errorMessage && !root.wizardContainer.saveToFile)
@@ -109,7 +109,6 @@ WizardStepBase {
         // Error banner for drive enumeration failures
         ImBanner {
             id: enumerationErrorBanner
-            objectName: "storageEnumerationErrorBanner"
             Layout.fillWidth: true
             visible: root.enumerationErrorMessage.length > 0
             kind: "err"
@@ -159,12 +158,6 @@ WizardStepBase {
 
         SelectionListView {
             id: dstlist
-            objectName: "storageDeviceList"
-            // Backed by drive polling rather than a one-off fetch, so the
-            // first card appearing is an event and not a page loading.
-            announceFirstPopulation: true
-            itemNoun: qsTr("storage device")
-            itemNounPlural: qsTr("storage devices")
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.maximumHeight: Layout.preferredHeight
@@ -242,13 +235,11 @@ WizardStepBase {
             // Update storage status when device list changes
             onCountChanged: {
                 root.updateStorageStatus()
-                root.restoreSelection()
             }
             
             // Shown when there is nothing to pick from. Also read by screen readers.
             Label {
                 id: noDevicesLabel
-                textFormat: Text.PlainText
                 anchors.fill: parent
                 anchors.margins: Style.cardPadding
                 visible: !root.hasValidStorageOptions && !root.hasAnyVisibleRows
@@ -268,15 +259,8 @@ WizardStepBase {
                     if (visible) {
                         // Briefly toggle focus to force screen reader update
                         Accessible.ignored = true
-                        // Through the id, and guarded. A deferred call can
-                        // outlive the label: once that happens the id reads as
-                        // null, while a bare property name has no scope object
-                        // left to resolve against and throws ReferenceError
-                        // before anything after it runs -- which is how this
-                        // announcement came to never happen at all.
                         Qt.callLater(function() {
-                            if (noDevicesLabel)
-                                noDevicesLabel.Accessible.ignored = false
+                            Accessible.ignored = false
                         })
                     }
                 }
@@ -286,8 +270,9 @@ WizardStepBase {
                     if (visible) {
                         // Small delay to ensure the text is set before announcing
                         Qt.callLater(function() {
-                            if (noDevicesLabel && noDevicesLabel.visible)
-                                noDevicesLabel.forceActiveFocus()
+                            if (visible) {
+                                forceActiveFocus()
+                            }
                         })
                     }
                 }
@@ -680,19 +665,7 @@ WizardStepBase {
             Accessible.name: dstitem.description + " " + dstitem.device + ". " + imageWriter.formatSize(parseFloat(dstitem.size)) + (dstitem.mountpoints.length > 0 ? ". " + qsTr("Mounted as %1").arg(dstitem.mountpoints.join(", ")) : "") + (dstitem.tooSmall ? ". " + root.tooSmallText() : (dstitem.unselectable ? ". " + qsTr("Read-only") : ""))
             Accessible.focusable: true
             Accessible.ignored: false
-            Accessible.selectable: !dstitem.unselectable
-            // The chosen drive, not the highlight the arrow keys move.
-            Accessible.selected: root.chosenDevice !== "" && root.chosenDevice === dstitem.device
-            // Switch access and voice control select by action, not by key.
-            Accessible.onPressAction: dstitem.activate()
-
-            function activate() {
-                if (!dstitem.unselectable) {
-                    dstlist.currentIndex = dstitem.index
-                    root.selectDstItem(dstitem)
-                }
-            }
-
+            
             // Function called by keyboard selection
             function selectDrive() {
                 if (!unselectable) {
@@ -729,7 +702,12 @@ WizardStepBase {
                     cursorShape: dstitem.unselectable ? Qt.ForbiddenCursor : Qt.PointingHandCursor
                     enabled: !dstitem.unselectable
                     
-                    onClicked: dstitem.activate()
+                    onClicked: {
+                        if (!dstitem.unselectable) {
+                            dstlist.currentIndex = dstitem.index
+                            root.selectDstItem(dstitem)
+                        }
+                    }
                     
                     onDoubleClicked: {
                         if (!dstitem.unselectable) {
@@ -852,7 +830,7 @@ WizardStepBase {
             systemDriveConfirm.driveName = dstitem.description
             systemDriveConfirm.device = dstitem.device
             systemDriveConfirm.deviceSize = dstitem.size
-            systemDriveConfirm.sizeStr = ImageWriterSingleton.formatSize(parseFloat(dstitem.size))
+            systemDriveConfirm.sizeStr = imageWriter.formatSize(parseFloat(dstitem.size))
             systemDriveConfirm.mountpoints = dstitem.mountpoints
             systemDriveConfirm.open()
             return
@@ -925,7 +903,7 @@ WizardStepBase {
     // Stern confirmation when disabling system drive filtering
     ConfirmUnfilterDialog {
         id: confirmUnfilterPopup
-        objectName: "confirmUnfilterPopup"
+        imageWriter: root.imageWriter
         overlayParent: root.wizardContainer && root.wizardContainer.overlayRootRef ? root.wizardContainer.overlayRootRef : (root.Window.window ? root.Window.window.overlayRootItem : null)
         onConfirmed: filterSystemDrives.checked = false
         onClosed: {
@@ -937,16 +915,10 @@ WizardStepBase {
         }
     }
 
-    FullDiskAccessDialog {
-        id: fullDiskAccessDialog
-        overlayParent: root.wizardContainer && root.wizardContainer.overlayRootRef ? root.wizardContainer.overlayRootRef : (root.Window.window ? root.Window.window.overlayRootItem : null)
-        onGranted: root.accessGranted()
-    }
-
     // Confirmation when selecting a system drive: type the exact name
     ConfirmSystemDriveDialog {
         id: systemDriveConfirm
-        objectName: "systemDriveConfirmDialog"
+        imageWriter: root.imageWriter
         overlayParent: root.wizardContainer && root.wizardContainer.overlayRootRef ? root.wizardContainer.overlayRootRef : (root.Window.window ? root.Window.window.overlayRootItem : null)
         onConfirmed: {
             var w = root.wizardContainer

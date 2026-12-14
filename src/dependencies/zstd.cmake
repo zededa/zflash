@@ -34,13 +34,28 @@ endif()
 # libarchive, which does the decompression, offers no option to raise the
 # limit, so raise zstd's built-in default instead, to the format maximum on
 # 64-bit (2^31; the "+ 1" mirrors zstd's own definition of this macro).
+# Applied to both library flavours: Linux packaging builds the shared one
+# (RPI_IMAGER_SHARED_COMPRESSION_LIBS).
 #
 # This is only an upper bound on what is accepted: the decoder allocates what
 # the frame actually asks for, i.e. up to ~1 GiB of RAM while an EVE image is
 # being written, and nothing extra for ordinary frames.
-if (TARGET libzstd_static)
-    target_compile_definitions(libzstd_static PRIVATE ZSTD_MAXWINDOWSIZE_DEFAULT=2147483649ULL)
-endif()
+foreach(_zstd_target libzstd_static libzstd_shared)
+    if (TARGET ${_zstd_target})
+        target_compile_definitions(${_zstd_target} PRIVATE ZSTD_MAXWINDOWSIZE_DEFAULT=2147483649ULL)
+    endif()
+endforeach()
+rpi_imager_sbom_add_component(zstd
+    NAME "Zstandard"
+    VERSION "${ZSTD_VERSION}"
+    SUPPLIER "Meta Platforms, Inc."
+    VCS_URL "https://github.com/facebook/zstd.git"
+    GIT_TAG "v${ZSTD_VERSION}"
+    SOURCE_DIR "${zstd_SOURCE_DIR}"
+    LICENSE "BSD-3-Clause OR GPL-2.0-only"
+    PURL "pkg:github/facebook/zstd@v${ZSTD_VERSION}"
+    CPE "cpe:2.3:a:facebook:zstandard:${ZSTD_VERSION}:*:*:*:*:*:*:*"
+    USED_BY rpi-imager libarchive curl)
 unset(ZSTD_BUILD_PROGRAMS)
 unset(ZSTD_BUILD_SHARED)
 unset(ZSTD_BUILD_STATIC)

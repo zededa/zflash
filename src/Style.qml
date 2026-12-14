@@ -243,13 +243,16 @@ Item {
     readonly property int wizardButtonWidthMinimum: scaled(120)
     readonly property int buttonWidthSkip: scaled(150)
 
-    // Wide enough that a resized window gives the form room rather than margins,
-    // capped so a maximised window doesn't stretch a single field across the screen.
-    readonly property int sectionMaxWidth: scaled(720)
+    readonly property int sectionMaxWidth: scaled(500)
     readonly property int sectionMargins: scaled(24)
     readonly property int sectionPadding: scaled(16)
     readonly property int sectionBorderWidth: 1          // not scaled — visual decoration
     readonly property int sectionBorderRadius: 16        // cards — not scaled, visual decoration
+    // Embedded (kiosk) mode squares off corners (radius 0) to avoid software-renderer
+    // antialiasing artifacts. Fixed for the session, so evaluated once.
+    readonly property bool embeddedMode: ImageWriterSingleton.isEmbeddedMode()
+    // Corner radius to use, given `normalRadius` as the non-embedded value.
+    function cornerRadius(normalRadius) { return embeddedMode ? 0 : normalRadius }
     readonly property int listItemBorderRadius: 10       // not scaled — visual decoration
     readonly property int controlBorderRadius: 10        // buttons, inputs, selects
     readonly property int pillBorderRadius: 999

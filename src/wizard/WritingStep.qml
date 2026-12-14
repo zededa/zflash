@@ -3,22 +3,19 @@
  * Copyright (C) 2020 Raspberry Pi Ltd
  */
 
-pragma ComponentBehavior: Bound
-
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Material
 import QtQuick.Layouts
-import QtQuick.Window
 import "../qmlcomponents"
 
 import RpiImager
+import ImageOptions
 
 WizardStepBase {
     id: root
     objectName: "writingStep"
 
-    required property ImageWriter imageWriter
+    required property var imageWriter
     required property var wizardContainer
 
     readonly property bool saving: wizardContainer.saveToFile
@@ -46,19 +43,19 @@ WizardStepBase {
     showBackButton: !root.isWriting
 
     readonly property bool isWriting: {
-        var s = ImageWriterSingleton.writeState
+        var s = imageWriter.writeState
         return s === ImageWriterSingleton.Preparing || s === ImageWriterSingleton.Writing ||
                s === ImageWriterSingleton.Verifying || s === ImageWriterSingleton.Finalizing ||
                s === ImageWriterSingleton.Cancelling
     }
-    readonly property bool isVerifying: imageWriter.writeState === ImageWriter.Verifying
-    readonly property bool isCancelling: imageWriter.writeState === ImageWriter.Cancelling
-    readonly property bool isFinalising: imageWriter.writeState === ImageWriter.Finalizing
-    readonly property bool isComplete: imageWriter.writeState === ImageWriter.Succeeded
-    readonly property bool hasFailed: imageWriter.writeState === ImageWriter.Failed ||
-                                      imageWriter.writeState === ImageWriter.Cancelled
+    readonly property bool isVerifying: imageWriter.writeState === ImageWriterSingleton.Verifying
+    readonly property bool isCancelling: imageWriter.writeState === ImageWriterSingleton.Cancelling
+    readonly property bool isFinalising: imageWriter.writeState === ImageWriterSingleton.Finalizing
+    readonly property bool isComplete: imageWriter.writeState === ImageWriterSingleton.Succeeded
+    readonly property bool hasFailed: imageWriter.writeState === ImageWriterSingleton.Failed ||
+                                      imageWriter.writeState === ImageWriterSingleton.Cancelled
     property string errorMessage: ""
-    readonly property bool cancelled: imageWriter.writeState === ImageWriter.Cancelled
+    readonly property bool cancelled: imageWriter.writeState === ImageWriterSingleton.Cancelled
     property bool skipRequested: false
     property string bottleneckStatus: ""
     property int writeThroughputKBps: 0
@@ -77,7 +74,7 @@ WizardStepBase {
                                        : root.isCancelling ? qsTr("Cancelling")
                                        : root.isFinalising ? qsTr("Finishing")
                                        : root.isVerifying ? qsTr("Verifying")
-                                       : imageWriter.writeState === ImageWriter.Writing ? (root.saving ? qsTr("Saving image") : qsTr("Flashing drive"))
+                                       : imageWriter.writeState === ImageWriterSingleton.Writing ? (root.saving ? qsTr("Saving image") : qsTr("Flashing drive"))
                                        : qsTr("Preparing")
 
     function showWriteProgress(now, total) {
@@ -386,7 +383,7 @@ WizardStepBase {
                         from: 0
                         to: 100
                         indeterminate: (root.isIndeterminateProgress && !root.isVerifying && !root.isFinalising)
-                                       || imageWriter.writeState === ImageWriter.Preparing
+                                       || imageWriter.writeState === ImageWriterSingleton.Preparing
                                        || root.isCancelling
                         fillColor: root.isVerifying ? Style.progressBarVerifyForegroundColor : Style.progressBarWritingForegroundColor
                         visible: root.isWriting
@@ -417,7 +414,7 @@ WizardStepBase {
                             required property int index
                             required property string modelData
                             readonly property bool current: index === (root.isVerifying ? 2
-                                                                  : root.imageWriter.writeState === ImageWriter.Preparing ? 0 : 1)
+                                                                  : root.imageWriter.writeState === ImageWriterSingleton.Preparing ? 0 : 1)
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
                             horizontalAlignment: index === 0 ? Text.AlignLeft : index === 1 ? Text.AlignHCenter : Text.AlignRight
@@ -579,7 +576,7 @@ WizardStepBase {
     // Confirmation dialog
     BaseDialog {
         id: confirmDialog
-        objectName: "confirmWriteDialog"
+        imageWriter: root.imageWriter
         parent: root.Window.window ? root.Window.window.overlayRootItem : undefined
         anchors.centerIn: parent
 
@@ -597,7 +594,7 @@ WizardStepBase {
         Component.onCompleted: {
             registerFocusGroup("warning", function(){ 
                 // Only include warning texts when screen reader is active (otherwise they're not focusable)
-                if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
+                if (confirmDialog.imageWriter && confirmDialog.imageWriter.isScreenReaderActive()) {
                     return [warningText, permanentText]
                 }
                 return []
@@ -610,11 +607,10 @@ WizardStepBase {
         onOpened: {
             // If a screen reader is active, bypass the timer - screen reader users
             // need time to hear the content, not wait for a visual countdown
-            if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
+            if (confirmDialog.imageWriter && confirmDialog.imageWriter.isScreenReaderActive()) {
                 allowAccept = true
                 countdown = 0
                 rebuildFocusOrder()
-                focusInitialItem()
             } else {
                 allowAccept = false
                 countdown = 2
@@ -628,7 +624,7 @@ WizardStepBase {
         }
 
         // Dialog content - now using BaseDialog's contentLayout
-        FocusableHeading {
+        Text {
             id: warningText
             text: qsTr("Erase %1?").arg(wizardContainer.selectedStorageName || qsTr("the storage device"))
             textFormat: Text.PlainText
@@ -638,10 +634,15 @@ WizardStepBase {
             color: Style.text
             wrapMode: Text.Wrap
             Layout.fillWidth: true
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
             Accessible.ignored: false
+            Accessible.focusable: confirmDialog.imageWriter ? confirmDialog.imageWriter.isScreenReaderActive() : false
+            focusPolicy: (confirmDialog.imageWriter && confirmDialog.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
+            activeFocusOnTab: confirmDialog.imageWriter ? confirmDialog.imageWriter.isScreenReaderActive() : false
         }
 
-        FocusableText {
+        Text {
             id: permanentText
             text: (root.destinationDetail ? root.destinationDetail + "\n\n" : "")
                   + qsTr("Flashing this drive will permanently erase all its data. This cannot be undone.")
@@ -652,13 +653,17 @@ WizardStepBase {
             color: Style.formLabelColor
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
+            Accessible.role: Accessible.StaticText
+            Accessible.name: text
             Accessible.ignored: false
+            Accessible.focusable: confirmDialog.imageWriter ? confirmDialog.imageWriter.isScreenReaderActive() : false
+            focusPolicy: (confirmDialog.imageWriter && confirmDialog.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
+            activeFocusOnTab: confirmDialog.imageWriter ? confirmDialog.imageWriter.isScreenReaderActive() : false
         }
 
         ImDialogActions {
             ImButton {
                 id: cancelButton
-                objectName: "confirmWriteCancelButton"
                 text: CommonStrings.cancel
                 accessibleDescription: qsTr("Cancel and return to the write summary without erasing the storage device")
                 onClicked: confirmDialog.close()
@@ -689,10 +694,8 @@ WizardStepBase {
             if (confirmDialog.countdown <= 0) {
                 confirmDelay.stop()
                 confirmDialog.allowAccept = true
-                // Rebuild focus order now that buttons are visible, then move
-                // focus onto Cancel so Tab/Enter work without a mouse click.
+                // Rebuild focus order now that buttons are visible
                 confirmDialog.rebuildFocusOrder()
-                confirmDialog.focusInitialItem()
             }
         }
     }
@@ -701,7 +704,6 @@ WizardStepBase {
     // to avoid OS authentication prompts being cancelled by focus changes.
     Timer {
         id: beginWriteDelay
-        objectName: "beginWriteDelayTimer"
         interval: 300
         running: false
         repeat: false
@@ -728,94 +730,12 @@ WizardStepBase {
             root.operationWarning = ""
             root.errorMessage = ""
             // Check if extract size is known upfront (e.g., gz files can't reliably store sizes >4GB)
-            root.isIndeterminateProgress = !ImageWriterSingleton.isExtractSizeKnown()
+            root.isIndeterminateProgress = !imageWriter.isExtractSizeKnown()
             progressText.text = qsTr("Starting write process...")
             progressBar.value = 0
             root.progressPercent = -1
             imageWriter.startWrite()
         }
-    }
-
-    // What was last spoken, so a percentage crawling from 41 to 42 does not
-    // interrupt whatever is being read. Reset when the phase changes, so
-    // verification starts announcing again from its own beginning.
-    property int lastSpokenDecile: -1
-    property int lastSpokenBlock: -1
-    property string lastSpokenPhase: ""
-
-    // Decides what to announce for this phase and percentage, and remembers
-    // it. Returns "" when there is nothing new to say. Kept apart from the
-    // speaking so a test can walk a run of percentages through it.
-    function progressAnnouncement(phase, percent) {
-        if (phase !== root.lastSpokenPhase) {
-            root.lastSpokenPhase = phase
-            root.lastSpokenDecile = -1
-            root.lastSpokenBlock = -1
-        }
-        // Not bounded at a hundred. It used to be, which meant that on a run
-        // whose total was understated the label said 200% and the screen
-        // reader said a hundred -- the one user who could not see the label
-        // was the one told nothing was wrong.
-        var shown = Math.max(0, Math.round(percent))
-        var decile = Math.floor(shown / 10)
-        if (decile === root.lastSpokenDecile)
-            return ""
-        root.lastSpokenDecile = decile
-        return phase === "verify" ? qsTr("Verifying, %1 percent").arg(shown)
-                                  : qsTr("Writing, %1 percent").arg(shown)
-    }
-
-    // The same, for a write whose total is not known -- a gzip over 4 GB
-    // says nothing about its size, so there is no percentage to count and
-    // the milestones are megabytes instead.
-    function bytesAnnouncement(megabytes) {
-        if (root.lastSpokenPhase !== "bytes") {
-            root.lastSpokenPhase = "bytes"
-            root.lastSpokenDecile = -1
-            root.lastSpokenBlock = -1
-        }
-        var block = Math.floor(Math.max(0, megabytes) / 256)
-        if (block === root.lastSpokenBlock)
-            return ""
-        root.lastSpokenBlock = block
-        return qsTr("Writing, %1 megabytes written").arg(Math.round(megabytes))
-    }
-
-    // Whether this run has already said the total was wrong.
-    property bool overrunReported: false
-
-    // A percentage past a hundred means the declared size was wrong.
-    //
-    // It is only ever shown when the size was called reliable -- an xz index,
-    // a zstd frame header, a raw file's own length, or an archive's declared
-    // total. The one format that cannot be trusted is already excluded: gzip
-    // records the original size modulo 4 GiB, so imagesizeparser refuses it
-    // as a divisor and the step counts megabytes instead. So an overrun here
-    // is not a limitation, it is one of those four being wrong.
-    //
-    // Which is why it is shown rather than clamped. It is the only sign
-    // anybody gets, and a figure nobody sees is a figure nobody reports -- so
-    // the label keeps it, the announcement says the same number, and both
-    // figures go to the log once per run for whoever reads the report. The
-    // bar is the one thing that cannot follow: it has a range, and above it
-    // it simply sits full.
-    function percentageOf(now, total) {
-        if (!(total > 0))
-            return 0
-        var percent = (now / total) * 100
-        if (percent > 100 && !root.overrunReported) {
-            root.overrunReported = true
-            console.warn("write progress past 100%: " + now
-                         + " bytes written against a declared total of " + total
-                         + " -- the image is larger than its container said")
-        }
-        return percent
-    }
-
-    function speak(message) {
-        if (message && message.length > 0
-                && ImageWriterSingleton.screenReaderActive)
-            ImageWriterSingleton.announceToScreenReader(message)
     }
 
     function onDownloadProgress(now, total) {
@@ -834,10 +754,6 @@ WizardStepBase {
     function onPreparationStatusUpdate(msg) {
         if (root.isWriting) {
             progressText.text = msg
-            // These are the steps before any percentage exists -- mounting,
-            // unmounting, asking for authorisation -- and they are where a
-            // run appears to have stopped if nothing says otherwise.
-            root.speak(msg)
         }
     }
 
@@ -887,12 +803,7 @@ WizardStepBase {
     }
     
     // Focus management - rebuild when visibility changes between phases
-    onIsWritingChanged: {
-        rebuildFocusOrder()
-        // A new run has nothing reported against it yet.
-        if (root.isWriting)
-            root.overrunReported = false
-    }
+    onIsWritingChanged: rebuildFocusOrder()
     onIsCompleteChanged: rebuildFocusOrder()
     onIsVerifyingChanged: Qt.callLater(rebuildFocusOrder)
     
@@ -938,7 +849,7 @@ WizardStepBase {
             var items = []
             if (progressLayout.visible) {
                 // Only include progress text when screen reader is active
-                if (ImageWriterSingleton && ImageWriterSingleton.screenReaderActive) {
+                if (root.imageWriter && root.imageWriter.isScreenReaderActive()) {
                     items.push(progressText)
                 }
                 if (skipButton.visible) items.push(skipButton)

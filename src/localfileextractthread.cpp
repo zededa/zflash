@@ -54,8 +54,13 @@ LocalFileExtractThread::~LocalFileExtractThread()
 
 void LocalFileExtractThread::_cancelExtract()
 {
-    // Only the worker may close the QFile. A read may still be in progress.
+    // Runs on whichever thread called cancelDownload(), not on this one, so
+    // the input file is left alone: closing a QFile the running extraction
+    // is reading from hands it a descriptor the kernel may already have
+    // given to something else. The flag is what stops it; the destructor
+    // closes the file once the thread has actually finished.
     _cancelled = true;
+    DownloadExtractThread::_cancelExtract();
 }
 
 void LocalFileExtractThread::run()

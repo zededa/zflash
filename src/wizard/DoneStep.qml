@@ -6,7 +6,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
 import "../qmlcomponents"
@@ -16,7 +15,7 @@ import RpiImager
 WizardStepBase {
     id: root
     
-    required property ImageWriter imageWriter
+    required property var imageWriter
     required property var wizardContainer
     
     title: ""
@@ -239,8 +238,8 @@ WizardStepBase {
             enabled: true
             Layout.minimumWidth: Style.wizardButtonWidthMinimum
             onClicked: {
-                if (ImageWriterSingleton.isEmbeddedMode()) {
-                    ImageWriterSingleton.reboot()
+                if (imageWriter.isEmbeddedMode()) {
+                    imageWriter.reboot()
                 } else {
                     // Close the application
                     // Advanced options settings are already saved
@@ -267,8 +266,8 @@ WizardStepBase {
     
     Component.onCompleted: {
         // Only a new, successful result gets a burst. Leaving Done destroys it.
-        celebration.active = imageWriter.writeState === ImageWriter.Succeeded
-                             && !PlatformHelper.prefersReducedMotion()
+        celebration.active = imageWriter.writeState === ImageWriterSingleton.Succeeded
+                             && !PlatformHelper.prefersReducedMotion
 
         // Register the result and the summary as focus groups
         registerFocusGroup("choices", function() {

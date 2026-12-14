@@ -202,9 +202,6 @@ void DriveListModel::processDriveList(std::vector<Drivelist::DeviceDescriptor> l
         }
         drivesInNewList.insert(deviceNamePlusSize);
 
-        // Mark virtual disks as system drives to trigger confirmation dialog
-        const bool isSystemOverride = i.isSystem || i.isVirtual;
-
         // Treat NVMe drives like SCSI for icon purposes
         QString busType = QString::fromStdString(i.busType);
         QString devicePath = QString::fromStdString(i.device);
@@ -215,50 +212,7 @@ void DriveListModel::processDriveList(std::vector<Drivelist::DeviceDescriptor> l
         QStringList childDevices;
         for (const auto &s : i.childDevices)
         {
-            // Treat NVMe drives like SCSI for icon purposes
-            QString busType = QString::fromStdString(i.busType);
-            QString devicePath = QString::fromStdString(i.device);
-            bool isNvme = (busType.compare("NVME", Qt::CaseInsensitive) == 0) || devicePath.startsWith("/dev/nvme");
-            bool isScsiForIcon = i.isSCSI || isNvme;
-
-            // Convert child devices (APFS volumes on macOS) to QStringList
-            QStringList childDevices;
-            for (const auto &s : i.childDevices)
-            {
-                childDevices.append(QString::fromStdString(s));
-            }
-
-            NewDriveInfo info;
-            info.key = deviceNamePlusSize;
-            info.device = QString::fromStdString(i.device);
-            info.description = QString::fromStdString(i.description);
-            info.size = i.size;
-            info.isUSB = i.isUSB;
-            info.isScsi = isScsiForIcon;
-            info.isReadOnly = i.isReadOnly;
-            info.isSystem = isSystemOverride;
-            info.mountpoints = mountpoints;
-            info.childDevices = childDevices;
-            info.isRpiboot = isRpibootDevice;
-            info.isFastbootStorage = isFastbootStorage;
-            info.fastbootBlockDevice = QString::fromStdString(i.fastbootBlockDevice);
-            info.fastbootStorageType = QString::fromStdString(i.fastbootStorageType);
-            drivesToAdd.append(info);
-
-            // When a new rpiboot device appears, emit signal for auto-bootstrap
-            if (isRpibootDevice) {
-                QList<uint8_t> portPath(i.usbPortPath.begin(), i.usbPortPath.end());
-                // Parse bus:addr from the synthetic device URI (rpiboot://bus:addr:portpath:pid)
-                QString devUri = QString::fromStdString(i.device);
-                uint8_t bus = 0, addr = 0;
-                QString devPath = devUri.startsWith("rpiboot://") ? devUri.mid(10) : devUri;
-                QStringList uriParts = devPath.split(':');
-                if (uriParts.size() >= 2) {
-                    bus = static_cast<uint8_t>(uriParts[0].toUInt());
-                    addr = static_cast<uint8_t>(uriParts[1].toUInt());
-                }
-                emit rpibootDeviceDetected(devUri, bus, addr, portPath, i.rpibootPid);
-            }
+            childDevices.append(QString::fromStdString(s));
         }
 
         NewDriveInfo info;

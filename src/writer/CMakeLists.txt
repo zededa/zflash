@@ -10,6 +10,10 @@
 # macOS is the shipping helper. Windows and Linux helpers are built by default;
 # pass RPI_IMAGER_DISABLE_WINDOWS_HELPER or RPI_IMAGER_DISABLE_LINUX_HELPER to omit.
 
+if(APPLE AND RPI_IMAGER_DISABLE_MACOS_HELPER)
+    return()
+endif()
+
 if(NOT APPLE)
     if(UNIX AND NOT APPLE AND NOT RPI_IMAGER_DISABLE_LINUX_HELPER)
         find_package(GnuTLS REQUIRED)

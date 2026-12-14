@@ -199,16 +199,16 @@ TEST_CASE("FAT driver reads a freshly formatted FAT16 filesystem", "[fat][image]
     CHECK(image.fat().listAllFiles().isEmpty());
 }
 
-TEST_CASE("FAT driver refuses a FAT12 partition and says why", "[fat][image]")
+TEST_CASE("FAT driver writes and reads back on a FAT12 partition", "[fat][image]")
 {
-    // Small cards still get formatted FAT12 by some tools. The driver does
-    // not implement it, and the thing that matters is that it stops rather
-    // than reading FAT16 structures out of a FAT12 table: the cluster
-    // numbers would be misread and customisation written over whatever
-    // happened to be at those sectors.
+    // ZFlash writes the EVE-OS configuration into the CONFIG partition,
+    // which is small enough to be formatted FAT12, including into a
+    // folder that does not exist yet.
     REQUIRE_MKFS();
-    REQUIRE_THROWS_WITH(FatImage(12, 2),
-                        Catch::Matchers::ContainsSubstring("FAT12"));
+    FatImage image(12, 2);
+    const QByteArray contents("{\"key\":\"value\"}\n");
+    image.fat().writeFile(QStringLiteral("DevicePortConfig/override.json"), contents);
+    CHECK(image.fat().readFile(QStringLiteral("DevicePortConfig/override.json")) == contents);
 }
 
 TEST_CASE("FAT driver refuses a partition that is not FAT", "[fat][image]")
@@ -1153,21 +1153,20 @@ OpenAttempt tryOpenAs(const std::function<bool(const QString &)> &formatter, int
 
 } // namespace
 
-TEST_CASE("FAT driver refuses a FAT12 filesystem", "[fat][image]")
+TEST_CASE("FAT driver opens a FAT12 filesystem", "[fat][image]")
 {
     REQUIRE_MKFS();
 
-    // FAT12 is what a floppy-sized card formats as. Its FAT entries are 12
-    // bits, so reading them as 16 would produce plausible-looking but wrong
-    // cluster numbers.
+    // ZFlash reads FAT12 entries as the 12-bit values they are (the EVE-OS
+    // CONFIG partition is FAT12), so the constructor accepts it. The write and
+    // read-back case above checks that the entries are decoded correctly.
     const OpenAttempt attempt =
         tryOpenAs([](const QString &path) {
             return rpi_test::makeFatFilesystem(path, 12);
         }, 4);
 
     INFO("message: " << attempt.message);
-    CHECK(attempt.threw);
-    CHECK(attempt.message.find("FAT12") != std::string::npos);
+    CHECK_FALSE(attempt.threw);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -1225,15 +1224,15 @@ TEST_CASE("A sector size the format does not allow is refused", "[fat][image]")
 
 TEST_CASE("The largest sector size the format allows is accepted", "[fat][image]")
 {
-    // Reaching the FAT12 refusal means the sector size itself was allowed:
-    // the bound is on what the format permits, not on what mkfs happens to
-    // emit.
+    // Whatever the constructor makes of the rest of this synthetic boot
+    // sector, it must not object to the sector size: the bound is on what the
+    // format permits, not on what mkfs happens to emit. (Upstream relied on the
+    // FAT12 refusal to make it throw; ZFlash accepts FAT12.)
     const OpenAttempt attempt = tryOpenAs([](const QString &path) {
         return writeBootSector(path, 4096, 4);
     }, 2);
 
     INFO("message: " << attempt.message);
-    REQUIRE(attempt.threw);
     CHECK(attempt.message.find("bytes per sector") == std::string::npos);
 }
 

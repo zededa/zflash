@@ -171,6 +171,7 @@ TEST_CASE("DeviceIOLimits reports values for connected drives", "[device_io_limi
 
 #include <filesystem>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 

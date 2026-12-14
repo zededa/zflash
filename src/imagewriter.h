@@ -128,6 +128,7 @@ public:
     Q_PROPERTY(bool driveEjected READ driveEjected NOTIFY writeStateChanged)
     bool writeVerified() const { return _writeVerified; }
     bool driveEjected() const { return _driveEjected; }
+    Q_PROPERTY(EjectState ejectState READ ejectState NOTIFY ejectStateChanged)
     Q_PROPERTY(bool isOsListUnavailable READ isOsListUnavailable NOTIFY osListUnavailableChanged)
     Q_PROPERTY(bool screenReaderActive READ isScreenReaderActive NOTIFY screenReaderActiveChanged)
     Q_PROPERTY(PrivilegedHelperState privilegedHelperState
@@ -195,6 +196,10 @@ public:
     /* Forget the outcome of the previous write (succeeded, failed or cancelled)
        so that a new one can be set up. No effect while a write is in progress. */
     Q_INVOKABLE void resetWriteState();
+    /* Manually eject the written drive (retry after a failed background
+       eject, or first eject when auto-eject is disabled). Runs on a
+       background thread; progress is reported via ejectState. */
+    Q_INVOKABLE void ejectDrive();
 
     /* Skip cache verification and proceed with download */
     Q_INVOKABLE void skipCacheVerification();
@@ -230,10 +235,8 @@ public:
 
     // Where the repository starts, and where refreshOsListFromDefaultUrl()
     // returns to. RPI_IMAGER_OSLIST_URL overrides it, as
-    // RPI_IMAGER_TELEMETRY_URL and RPI_IMAGER_CONNECT_URL override theirs and
-    // for the same reason: a suite driving the real writer should not reach
-    // production. The telemetry guards still compare the built-in constant,
-    // so a redirected list reports nothing.
+    // RPI_IMAGER_CONNECT_URL overrides its own, so that a suite driving the
+    // real writer does not reach production.
     static QUrl defaultOsListUrl();
 
     /* Function to return version (for QML - C++ code should use staticVersion()) */
@@ -362,7 +365,7 @@ public:
     /// cannot drift apart again.
     QString _localSourceError(const QString &localPath) const;
 
-    /// Configure the freshly constructed _thread: signals, telemetry,
+    /// Configure the freshly constructed _thread: signals, performance stats,
     /// customisation and debug switches. Shared by startWrite() and the
     /// post-cache-verification continuation, which each had their own copy.
     void _configureWriteThread();

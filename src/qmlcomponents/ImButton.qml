@@ -3,8 +3,6 @@
  * Copyright (C) 2022 Raspberry Pi Ltd
  */
 
-pragma ComponentBehavior: Bound
-
 import QtQuick
 import QtQuick.Controls
 
@@ -76,9 +74,22 @@ Button {
     
     // Accessibility properties
     Accessible.role: Accessible.Button
-    Accessible.name: CommonStrings.controlAccessibleName(text, accessibleDescription, enabled)
+    Accessible.name: {
+        // Combine text with description in name since VoiceOver reads name more reliably
+        var name = text
+        var desc = accessibleDescription
+        if (!enabled && desc !== "") {
+            return name + ", " + desc + " (disabled)"
+        } else if (!enabled) {
+            return name + " (disabled)"
+        } else if (desc !== "") {
+            return name + ", " + desc
+        } else {
+            return name
+        }
+    }
     Accessible.description: ""
-    Accessible.onPressAction: if (control.enabled) control.clicked()
+    Accessible.onPressAction: clicked()
     
     Keys.onEnterPressed: clicked()
     Keys.onReturnPressed: clicked()
