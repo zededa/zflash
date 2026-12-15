@@ -126,13 +126,28 @@ void LinuxFileOperations::ProcessCompletions(bool wait) {
         return;
     }
 
+    // One consumer at a time (see cq_mutex_). A non-blocking poll does not
+    // wait for the lock: whoever holds it is reaping already.
+    std::unique_lock<std::mutex> cq_lock(cq_mutex_, std::defer_lock);
+    if (wait) {
+        cq_lock.lock();
+    } else if (!cq_lock.try_lock()) {
+        return;
+    }
+    if (pending_writes_.load() == 0) {
+        return;  // Drained by the thread that held the lock before us.
+    }
+
     struct io_uring_cqe* cqe;
     int ret;
     bool processed_at_least_one = false;
 
-    if (wait && !cancelled_.load()) {
+    if (wait) {
         // Use timeout-based wait so we can check for cancellation
-        // Also add overall timeout to prevent infinite waiting if device stops responding
+        // Also add overall timeout to prevent infinite waiting if device stops responding.
+        // After a cancel this still waits up to 100ms per call: the callers loop
+        // until pending_writes_ reaches zero, and a non-blocking peek there
+        // turned every slow drive into a busy loop.
         struct __kernel_timespec ts = {.tv_sec = 0, .tv_nsec = 100000000};  // 100ms
         auto waitStart = std::chrono::steady_clock::now();
         
@@ -407,7 +422,12 @@ FileError LinuxFileOperations::Close() {
   // Wait for any pending async writes
   WaitForPendingWrites();
   cq_owner_thread_.store(std::thread::id{}, std::memory_order_relaxed);
-  
+
+  // Close() can run on another thread than the one submitting writes (the
+  // download thread closes the device on cancel while the extract thread is
+  // still in its write loop). Take the SQ lock so no write is being prepared
+  // with this descriptor while it is closed -- or with a reused number after.
+  std::lock_guard<std::mutex> sq_lock(sq_mutex_);
   if (fd_ >= 0) {
     if (close(fd_) != 0) {
       fd_ = -1;
@@ -720,6 +740,12 @@ FileError LinuxFileOperations::AsyncWriteSequential(const std::uint8_t* data, st
   // Get a submission queue entry. Hold sq_mutex_ from here until the write
   // is submitted, so a concurrent CancelAsyncIO() cannot take the same SQE.
   std::unique_lock<std::mutex> sq_lock(sq_mutex_);
+  if (fd_ < 0 || cancelled_.load()) {
+    // Closed or cancelled by another thread while we waited for a free slot.
+    const FileError err = fd_ < 0 ? FileError::kOpenError : FileError::kCancelled;
+    if (callback) callback(err, 0);
+    return err;
+  }
   struct io_uring_sqe* sqe = io_uring_get_sqe(ring_);
   if (sqe == nullptr) {
     // SQ full, flush and retry

@@ -144,6 +144,15 @@ class LinuxFileOperations : public FileOperations {
   // reaps for; calls from any other thread stay no-ops. Recorded on every
   // submission, and read from other threads, hence atomic.
   std::atomic<std::thread::id> cq_owner_thread_{};
+  // io_uring's completion queue has no locking of its own either: two threads
+  // calling io_uring_peek_cqe()/io_uring_cqe_seen() at once move the CQ head
+  // past entries or back over them. That happened on cancel, when the download
+  // thread closed the device (Close() -> WaitForPendingWrites()) while the
+  // extract thread was still draining its writes: completions were handed out
+  // twice ("orphaned completion" floods), others were lost, pending_writes_
+  // never reached zero and both threads spun forever. Every CQ access takes
+  // this lock. Lock order: sq_mutex_, then cq_mutex_, then pending_mutex_.
+  std::mutex cq_mutex_;
   
   // Note: write_latency_stats_ is inherited from FileOperations base class
 
