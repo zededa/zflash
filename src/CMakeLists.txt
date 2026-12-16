@@ -511,6 +511,7 @@ if(NOT BUILD_CLI_ONLY)
         qmlcomponents/OSSelectionListView.qml
         wizard/WizardStepBase.qml
         wizard/WizardContainer.qml
+        wizard/WizardSidebar.qml
         wizard/EveVersionStep.qml
         wizard/EveCustomizationStep.qml
         wizard/StorageSelectionStep.qml

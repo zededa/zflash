@@ -215,7 +215,8 @@ src/
 ├── devicewrapperfatpartition.*   # FAT12/16/32 partition read/write
 ├── imagewriter.{h,cpp}           # Core download + write engine
 ├── wizard/
-│   ├── WizardContainer.qml       # Five-step wizard with sidebar and Settings
+│   ├── WizardContainer.qml       # Five-step wizard
+│   ├── WizardSidebar.qml         # Step navigation and Settings
 │   ├── EveVersionStep.qml        # Step 0: version / image selection
 │   ├── StorageSelectionStep.qml  # Step 1: USB drive picker, or save as a file
 │   ├── EveCustomizationStep.qml  # Step 2: configuration, Simple and Advanced views
@@ -225,7 +226,7 @@ src/
 ├── icons/
 │   ├── app-icon.svg              # Classic
 │   ├── app-icon-dark.svg         # Classic Dark
-│   ├── zflash-on-{light,dark}.svg # ZFlash by ZEDEDA sidebar artwork
+│   ├── zflash-on-{light,dark}.svg # ZFlash sidebar wordmark
 │   ├── generate-app-icons.py      # Builds platform icons and Icon Composer layers
 │   └── compile-icon.sh           # Builds the macOS appearance catalog with Xcode 26+
 ├── ThemeColors.js                # Six ZEDEDA Services colour palettes
@@ -234,7 +235,7 @@ src/
 
 ### Look and feel
 
-The wizard uses the ZEDEDA Services colours in `src/ThemeColors.js`. The colour roles in `src/Style.qml` include contrast adjustments for text and interactive states. Interface icons in `src/qmlcomponents/ImIcon.qml` take the theme colour. By default, the sidebar pairs the orange bolt tile with the ZFlash by ZEDEDA wordmark. The window icon follows the light or dark appearance on Windows and Linux, and macOS chooses the bundled Dock artwork. A saved app icon overrides the default while ZFlash is running. On macOS, the bundled Dock tile plug-in reads the same saved `appIcon` setting when ZFlash is closed. It only draws bundled artwork and leaves the signed app unchanged.
+The wizard uses the ZEDEDA Services colours in `src/ThemeColors.js`. The colour roles in `src/Style.qml` include contrast adjustments for text and interactive states. Interface icons in `src/qmlcomponents/ImIcon.qml` take the theme colour. The sidebar opens with icons only by default. Hover over a step or focus it with the keyboard to see its name. Use the button above Settings to show labels and completed selections. ZFlash remembers the expanded or collapsed state and the width of the expanded sidebar. The window icon follows the light or dark appearance on Windows and Linux, and macOS chooses the bundled Dock artwork. A saved app icon overrides the default while ZFlash is running. On macOS, the bundled Dock tile plug-in reads the same saved `appIcon` setting when ZFlash is closed. It only draws bundled artwork and leaves the signed app unchanged.
 
 ### Building for development
 

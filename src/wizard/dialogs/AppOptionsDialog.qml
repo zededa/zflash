@@ -3,9 +3,7 @@
  * Copyright (C) 2025 Raspberry Pi Ltd
  */
 
-import QtCore
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
 import "../../qmlcomponents"
@@ -53,20 +51,31 @@ BaseDialog {
         }, 2)
     }
 
-    // Header
-    Text {
-        id: headerText
-        text: popup.title
-        font.pointSize: Math.round(20 * Style.fontScale)
-        font.family: Style.fontFamilyBold
-        font.weight: Style.fontWeightSemiBold
-        color: Style.formLabelColor
+    RowLayout {
         Layout.fillWidth: true
-        Accessible.role: Accessible.Heading
-        Accessible.name: text
-        Accessible.focusable: popup.imageWriter ? popup.imageWriter.isScreenReaderActive() : false
-        focusPolicy: (popup.imageWriter && popup.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
-        activeFocusOnTab: popup.imageWriter ? popup.imageWriter.isScreenReaderActive() : false
+        spacing: Style.spacingMedium
+        Text {
+            id: headerText
+            text: popup.title
+            font.pointSize: Math.round(20 * Style.fontScale)
+            font.family: Style.fontFamilyBold
+            font.weight: Style.fontWeightSemiBold
+            color: Style.formLabelColor
+            Accessible.role: Accessible.Heading
+            Accessible.name: text
+            Accessible.focusable: popup.imageWriter ? popup.imageWriter.isScreenReaderActive() : false
+            focusPolicy: (popup.imageWriter && popup.imageWriter.isScreenReaderActive()) ? Qt.TabFocus : Qt.NoFocus
+            activeFocusOnTab: popup.imageWriter ? popup.imageWriter.isScreenReaderActive() : false
+        }
+        Text {
+            Layout.fillWidth: true
+            text: popup.imageWriter ? popup.imageWriter.constantVersion() : ""
+            horizontalAlignment: Text.AlignRight
+            font.family: Style.fontFamilyMono
+            font.pixelSize: Style.scaled(12)
+            color: Style.muted
+            elide: Text.ElideRight
+        }
     }
 
     RowLayout {
@@ -147,19 +156,6 @@ BaseDialog {
                 }
             }
         }
-    }
-
-    // Version display - only shown when window has no decorations (no title bar)
-    Text {
-        id: versionText
-        text: qsTr("Version: %1").arg(imageWriter.constantVersion())
-        font.pointSize: Style.fontSizeCaption
-        font.family: Style.fontFamily
-        color: Style.textDescriptionColor
-        Layout.fillWidth: true
-        horizontalAlignment: Text.AlignHCenter
-        visible: !imageWriter.hasWindowDecorations()
-        Layout.bottomMargin: Style.spacingSmall
     }
 
     ImDialogActions {

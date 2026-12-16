@@ -15,7 +15,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "../qmlcomponents"
 
 import RpiImager
 
@@ -23,7 +22,6 @@ Item {
     id: root
 
     required property ImageWriter imageWriter
-    property int sidebarWidthValue: Style.sidebarWidth
     property var optionsPopup: null
     property var overlayRootRef: null
     property string networkInfoText: ""
@@ -343,25 +341,8 @@ Item {
             if (imageWriter.getStringSetting("configMode") === "advanced") {
                 eveConfigMode = "advanced"
             }
-            // Restore persisted sidebar width
-            var savedWidth = imageWriter.getStringSetting("sidebarWidth")
-            if (savedWidth) {
-                sidebarWidthValue = clampSidebarWidth(parseInt(savedWidth))
-            }
         }
     }
-
-    // ── Sidebar helpers ───────────────────────────────────────────────────
-    function clampSidebarWidth(width) {
-        return Math.max(Style.sidebarMinWidth, Math.min(Style.sidebarMaxWidth, width))
-    }
-    function saveSidebarWidth(width) {
-        if (imageWriter) imageWriter.setSetting("sidebarWidth", width.toString())
-    }
-
-    // Only the four editable steps have a sidebar entry.
-    function getSidebarIndex(wizardStep) { return wizardStep }
-    function getWizardStepFromSidebarIndex(sidebarIndex) { return sidebarIndex }
 
     // ── Navigation ────────────────────────────────────────────────────────
     // A finished write (succeeded, failed or cancelled) stays recorded in the
@@ -504,275 +485,15 @@ Item {
         anchors.fill: parent
         spacing: 0
 
-        // ── Sidebar ──────────────────────────────────────────────────────
-        Rectangle {
+        WizardSidebar {
             id: sidebar
-            Layout.preferredWidth: Math.min(root.sidebarWidthValue, Math.max(Style.sidebarMinWidth, root.width - Style.scaled(558)))
-            Layout.minimumWidth: Style.sidebarMinWidth
-            Layout.maximumWidth: Style.sidebarMaxWidth
-            Layout.fillHeight: true
-            color: Style.sidebarBackgroundColour
-
-            // ── Product heading ──────────────────────────────────────────
-            Item {
-                id: sidebarHead
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.topMargin: Math.max(Style.spacingExtraLarge, root.SafeArea.margins.top + Style.spacingSmall)
-                anchors.leftMargin: Style.cardPadding + Style.spacingXSmall
-                width: Math.min(Style.scaled(156), sidebar.width - anchors.leftMargin - Style.spacingSmall)
-                height: Math.round(width * 40 / 146)
-                Accessible.role: Accessible.Heading
-                Accessible.name: "ZFlash by ZEDEDA"
-
-                Image {
-                    id: brandIcon
-                    width: parent.height
-                    height: width
-                    source: Style.selectedIcon.source
-                    sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio),
-                                        Math.round(height * Screen.devicePixelRatio))
-                    Accessible.ignored: true
-                }
-                Image {
-                    anchors.left: brandIcon.right
-                    anchors.right: parent.right
-                    height: parent.height
-                    source: Style.productWordmark
-                    sourceSize: Qt.size(Math.round(width * Screen.devicePixelRatio),
-                                        Math.round(height * Screen.devicePixelRatio))
-                    fillMode: Image.PreserveAspectFit
-                    Accessible.ignored: true
-                }
+            wizard: root
+            onSettingsRequested: {
+                if (!root.optionsPopup) return
+                if (!root.optionsPopup.wizardContainer)
+                    root.optionsPopup.wizardContainer = root
+                root.optionsPopup.open()
             }
-
-            Flickable {
-                id: sidebarScroll
-                clip: true
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: sidebarHead.bottom
-                anchors.bottom: sidebarBottom.top
-                anchors.topMargin: Style.scaled(53)
-                anchors.leftMargin: Style.spacingSmallPlus
-                anchors.rightMargin: Style.spacingXSmall
-                contentWidth: -1
-                contentHeight: sidebarColumn.implicitHeight
-                z: 1
-
-                ColumnLayout {
-                    id: sidebarColumn
-                    width: parent.width
-                    spacing: Style.scaled(14)
-
-                    // Step list
-                    Repeater {
-                        id: stepRepeater
-                        model: root.stepNames
-
-                        Rectangle {
-                            id: stepItem
-                            required property int index
-                            required property var modelData
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: Style.sidebarItemHeight
-                            color: Style.transparent
-                            radius: 0
-
-                            property int _targetStep: root.getWizardStepFromSidebarIndex(stepItem.index)
-                            property bool isActive: stepItem.index === root.getSidebarIndex(root.currentStep)
-                            // A step the user has already been through
-                            property bool isDone: stepItem.index < root.getSidebarIndex(root.currentStep)
-                            property bool isClickable: {
-                                if (root.isWriting) return false
-                                var bit = 1 << _targetStep
-                                return (root.permissibleStepsBitmap & bit) !== 0 || _targetStep < root.currentStep
-                            }
-
-                            Rectangle {
-                                visible: stepItem.index > 0
-                                width: 1
-                                x: Style.spacingSmallPlus + Style.scaled(14)
-                                y: -Style.scaled(27)
-                                height: Style.scaled(40)
-                                color: Style.tint(sidebar.color, Style.text, 0.19)
-                            }
-
-                            Rectangle {
-                                id: headerRect
-                                anchors.fill: parent
-                                color: stepItem.isActive ? Style.sidebarActiveBackgroundColor
-                                       : (stepMouseArea.containsMouse && stepItem.isClickable) ? Style.surface2 : Style.transparent
-                                radius: root.imageWriter.isEmbeddedMode() ? Style.sidebarItemBorderRadiusEmbedded : Style.sidebarItemBorderRadius
-                                antialiasing: true
-                                clip: true
-
-                                MouseArea {
-                                    id: stepMouseArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    enabled: stepItem.isClickable
-                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                    onClicked: {
-                                        if (!root.isWriting &&
-                                            (root.isStepPermissible(stepItem._targetStep) || root.currentStep > stepItem._targetStep)) {
-                                            root.navigate(stepItem._targetStep)
-                                        }
-                                    }
-                                }
-
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: Style.spacingSmallPlus
-                                    anchors.rightMargin: Style.spacingSmall
-                                    spacing: Style.spacingSmallPlus
-
-                                    Rectangle {
-                                        Layout.preferredWidth: Style.scaled(29)
-                                        Layout.preferredHeight: Style.scaled(29)
-                                        radius: width / 2
-                                        color: stepItem.isActive ? Style.accent
-                                             : stepItem.isDone ? Style.accentSoft : sidebar.color
-                                        border.color: Style.tint(sidebar.color, Style.text, 0.2)
-                                        border.width: stepItem.isActive || stepItem.isDone ? 0 : 1
-                                        Text {
-                                            anchors.centerIn: parent
-                                            visible: !stepItem.isDone
-                                            text: stepItem.index + 1
-                                            color: stepItem.isActive ? Style.accentContrast : Style.muted
-                                            font.family: Style.fontFamily
-                                            font.pixelSize: Style.scaled(13)
-                                            font.bold: stepItem.isActive
-                                            Accessible.ignored: true
-                                        }
-                                        ImIcon {
-                                            anchors.centerIn: parent
-                                            visible: stepItem.isDone
-                                            name: "check"
-                                            size: Style.scaled(16)
-                                            strokeWidth: 2.5
-                                            color: Style.accentText
-                                        }
-                                    }
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: Style.spacingXXSmall
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: stepItem.modelData
-                                            elide: Text.ElideRight
-                                            font.family: Style.fontFamily
-                                            font.pixelSize: Style.scaled(14)
-                                            font.weight: Style.fontWeightSemiBold
-                                            color: stepItem.isActive ? Style.sidebarTextOnActiveColor
-                                                   : stepItem.isDone ? Style.text : Style.muted
-                                        }
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: root.stepDetails[stepItem.index] || ""
-                                            textFormat: Text.PlainText
-                                            visible: stepItem.isDone && text.length
-                                            font.family: Style.fontFamily
-                                            font.pixelSize: Style.scaled(12)
-                                            color: Style.muted
-                                            elide: Text.ElideRight
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } // Repeater
-                } // ColumnLayout
-            } // Flickable
-
-            RowLayout {
-                id: sidebarBottom
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                anchors.leftMargin: Style.spacingSmallPlus
-                anchors.rightMargin: Style.cardPadding
-                anchors.bottomMargin: Style.spacingMedium
-                spacing: Style.spacingTiny
-
-                ImIconButton {
-                    id: optionsButton
-                    iconName: "settings"
-                    label: qsTr("Settings")
-                    Layout.preferredWidth: Style.buttonHeightStandard
-                    Layout.preferredHeight: Style.buttonHeightStandard
-                    onClicked: {
-                        if (!root.optionsPopup) return
-                        if (!root.optionsPopup.wizardContainer)
-                            root.optionsPopup.wizardContainer = root
-                        root.optionsPopup.open()
-                    }
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignRight
-                    text: root.imageWriter ? root.imageWriter.constantVersion() : ""
-                    font.family: Style.fontFamilyMono
-                    font.pointSize: Math.round(Style.fontSizeDescription * 0.92)
-                    color: Style.muted
-                    elide: Text.ElideRight
-                }
-            }
-        } // sidebar Rectangle
-
-        // ── Drag handle between sidebar and content ───────────────────────
-        Item {
-            id: dragHandle
-            Layout.preferredWidth: Style.sidebarDragHandleWidth
-            Layout.fillHeight: true
-
-            readonly property bool isActive: dragHandleMouseArea.containsMouse || dragHandleMouseArea.pressed
-
-            Rectangle {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                width: 1
-                height: parent.height
-                color: dragHandle.isActive ? Style.accent : Style.sidebarBorderColour
-                Behavior on color { ColorAnimation { duration: 150 } }
-            }
-
-            Rectangle {
-                anchors.fill: parent
-                anchors.rightMargin: 1
-                color: dragHandle.isActive ? Style.sidebarDragHandleHoverBackground : Style.sidebarBackgroundColour
-                Behavior on color { ColorAnimation { duration: 150 } }
-            }
-
-            MouseArea {
-                id: dragHandleMouseArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.SplitHCursor
-
-                property real startX: 0
-                property real startWidth: 0
-
-                onPressed: function(mouse) {
-                    startX = mouse.x + dragHandle.x
-                    startWidth = root.sidebarWidthValue
-                }
-                onPositionChanged: function(mouse) {
-                    if (pressed) {
-                        var delta = (mouse.x + dragHandle.x) - startX
-                        root.sidebarWidthValue = root.clampSidebarWidth(startWidth + delta)
-                    }
-                }
-                onReleased: root.saveSidebarWidth(root.sidebarWidthValue)
-                onDoubleClicked: {
-                    root.sidebarWidthValue = Style.sidebarWidth
-                    root.saveSidebarWidth(Style.sidebarWidth)
-                }
-            }
-
-            Accessible.role: Accessible.Separator
-            Accessible.name: qsTr("Sidebar resize handle")
         }
 
         // ── Main content / wizard stack ───────────────────────────────────
@@ -819,7 +540,7 @@ Item {
             imageWriter: root.imageWriter
             wizardContainer: root
             showBackButton: false
-            appOptionsButton: optionsButton
+            sidebarButtons: sidebar.navigationButtons
             onNextClicked: root.nextStep()
         }
     }
@@ -829,7 +550,7 @@ Item {
         StorageSelectionStep {
             imageWriter: root.imageWriter
             wizardContainer: root
-            appOptionsButton: optionsButton
+            sidebarButtons: sidebar.navigationButtons
             onNextClicked: root.nextStep()
             onBackClicked: root.previousStep()
         }
@@ -840,7 +561,7 @@ Item {
         EveCustomizationStep {
             imageWriter: root.imageWriter
             wizardContainer: root
-            appOptionsButton: optionsButton
+            sidebarButtons: sidebar.navigationButtons
             // Only go on when the settings can be written as they are
             onNextClicked: root.nextStep()
             onBackClicked: root.previousStep()
@@ -852,7 +573,7 @@ Item {
         WritingStep {
             imageWriter: root.imageWriter
             wizardContainer: root
-            appOptionsButton: optionsButton
+            sidebarButtons: sidebar.navigationButtons
             onBackClicked: root.previousStep()
         }
     }
@@ -864,7 +585,7 @@ Item {
             wizardContainer: root
             showBackButton: false
             nextButtonText: CommonStrings.finish
-            appOptionsButton: optionsButton
+            sidebarButtons: sidebar.navigationButtons
             onNextClicked: root.wizardCompleted()
         }
     }

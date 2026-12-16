@@ -270,7 +270,7 @@ Item {
     readonly property int sidebarItemBorderRadiusEmbedded: 0
     readonly property int buttonBorderRadiusEmbedded: 0
     // Sidebar item heights
-    readonly property int sidebarItemHeight: scaled(54)
+    readonly property int sidebarItemHeight: scaled(48)
     readonly property int sidebarSubItemHeight: sidebarItemHeight - scaled(12)
 
     // === LAYOUT (scaled by text scale factor) ===

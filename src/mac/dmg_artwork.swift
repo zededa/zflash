@@ -21,8 +21,9 @@ func render(_ scale: Int) throws {
     NSGraphicsContext.current = context
     context.imageInterpolation = .high
     landscape.draw(in: NSRect(origin: .zero, size: size))
-    // The shared sidebar lockup has a 10-unit leading inset for the app tile.
-    brand.draw(in: NSRect(x: 243, y: 357, width: 159, height: 60))
+    let wordmark = NSSize(width: 147, height: 36)
+    brand.draw(in: NSRect(x: (size.width - wordmark.width) / 2, y: 369,
+                          width: wordmark.width, height: wordmark.height))
 
     let message = NSMutableAttributedString(string: "Drag ZFlash to Applications to install.", attributes: [
         .font: NSFont.systemFont(ofSize: 17, weight: .regular),

@@ -67,14 +67,9 @@ FocusScope {
     property alias nextButtonItem: nextButton
     property alias backButtonItem: backButton
     property alias skipButtonItem: skipButton
-    // Reference to the App Options button from the parent WizardContainer
-    property var appOptionsButton: null
-    onAppOptionsButtonChanged: {
-        // Rebuild navigation when App Options button is connected
-        if (appOptionsButton) {
-            Qt.callLater(rebuildFocusOrder)
-        }
-    }
+    // The sidebar belongs to the container but shares this step's tab order.
+    property var sidebarButtons: []
+    onSidebarButtonsChanged: Qt.callLater(rebuildFocusOrder)
 
     // Focus groups: array of { name, order, getItemsFn, enabled }
     property var _focusGroups: []
@@ -387,14 +382,14 @@ FocusScope {
         }
         _focusableItems = items
 
-        // Build complete navigation chain in order: Next -> Back -> Skip -> App Options -> Fields
+        // Build complete navigation chain in order: Next -> Back -> Skip -> Sidebar -> Fields
         var navigationChain = []
         
         // Add navigation buttons in order (include if visible, regardless of enabled state)
         if (nextButton.visible) navigationChain.push(nextButton)
         if (backButton.visible) navigationChain.push(backButton)
         if (skipButton.visible) navigationChain.push(skipButton)
-        if (appOptionsButton && appOptionsButton.visible) navigationChain.push(appOptionsButton)
+        navigationChain = navigationChain.concat(sidebarButtons)
         
         // Add all focusable fields
         for (var i = 0; i < _focusableItems.length; i++) {
