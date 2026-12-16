@@ -314,9 +314,14 @@ void stopNetworkMonitoring() {
     pthread_mutex_unlock(&g_networkCallbackMutex);
 }
 
-void hideWindowTitle(void* windowHandle) {
+void configureMainWindow(void* windowHandle) {
     NSView *view = (__bridge NSView *)windowHandle;
-    view.window.titleVisibility = NSWindowTitleHidden;
+    NSWindow *window = view.window;
+    window.titleVisibility = NSWindowTitleHidden;
+    // Keep the green button for bounded zoom. AppKit's fullscreen roles are exclusive.
+    window.collectionBehavior = (window.collectionBehavior
+        & ~(NSWindowCollectionBehaviorFullScreenPrimary | NSWindowCollectionBehaviorFullScreenAuxiliary))
+        | NSWindowCollectionBehaviorFullScreenNone;
 }
 
 void notifyDockIconChanged() {

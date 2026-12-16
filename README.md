@@ -25,7 +25,8 @@ ZFlash downloads EVE-OS images from the [maintained release list](eve-releases/R
 - **Write again** — after a finished, cancelled or failed write you can write the same image to another drive, or go back and change the selection, without restarting the app
 - **5-step wizard** — Version → Storage → Configuration → Write → Done
 - **Settings** — Select the gear at the bottom left to change appearance, sound, automatic ejection and confirmation warnings. Select **Save** to keep your changes or **Cancel** to discard them.
-- **Appearance** — System follows your operating system’s light or dark setting by default. Preview Light, Dark, Solarized, Funky, Ocean or Deep Ocean in Settings.
+- **Appearance** — ZFlash starts in Dark on first launch. Choose System to follow your operating system, or select another theme in Settings. ZFlash remembers your choice.
+- **Window size** — The desktop window opens at 965 × 734 and resizes up to 1,152 × 864 at standard text scale. Each dimension is capped at 90% of the available screen space. On macOS the green button zooms within these limits.
 - **App icon** — Choose Classic, Classic Dark or one of the six palette icons independently of Appearance. Select **Save** to use it on future launches. The monitor button restores **Default**. The choice applies to the sidebar and the running app where supported. On macOS, a pinned Dock icon also keeps your saved choice after you quit. Finder, Windows shortcuts and Linux launchers retain their installed artwork.
 - **Completion and warnings** — By default, ZFlash plays a sound on supported systems and ejects the drive when finished. Confirmation warnings start enabled in each session.
 

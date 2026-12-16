@@ -18,7 +18,7 @@ BaseDialog {
     property var wizardContainer: null
     property bool isInitializing: false
     // Preview the palette as it is picked. Only Save commits the change.
-    property string savedTheme: "system"
+    property string savedTheme: Style.themeMode
     property string savedIcon: "default"
 
     // Custom escape handling

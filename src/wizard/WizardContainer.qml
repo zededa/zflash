@@ -342,7 +342,8 @@ Item {
     Component.onCompleted: {
         if (imageWriter) {
             var savedTheme = imageWriter.getStringSetting("theme")
-            Style.themeMode = Style.themeIndex(savedTheme) >= 0 ? savedTheme : "system"
+            if (Style.themeIndex(savedTheme) >= 0)
+                Style.themeMode = savedTheme
             Style.iconMode = Style.iconFor(imageWriter.getStringSetting("appIcon")).key
             // Restore how much the Configuration step shows
             if (imageWriter.getStringSetting("configMode") === "advanced") {

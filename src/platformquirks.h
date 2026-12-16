@@ -55,8 +55,8 @@ namespace PlatformQuirks {
     void bringWindowToForeground(void* windowHandle);
 
 #ifdef Q_OS_MACOS
-    /** Hide the title visually while preserving the window name for macOS. */
-    void hideWindowTitle(void* windowHandle);
+    /** Hide the title and keep the resizable main window out of full screen. */
+    void configureMainWindow(void* windowHandle);
     /** Refresh a pinned Dock tile after the saved icon changes. */
     void notifyDockIconChanged();
 #endif

@@ -666,7 +666,7 @@ int main(int argc, char *argv[])
 #ifdef Q_OS_MACOS
     if (auto *window = qobject_cast<QQuickWindow *>(qmlwindow);
         window && window->flags().testFlag(Qt::ExpandedClientAreaHint) && QGuiApplication::platformName() == "cocoa") {
-        PlatformQuirks::hideWindowTitle(reinterpret_cast<void *>(window->winId()));
+        PlatformQuirks::configureMainWindow(reinterpret_cast<void *>(window->winId()));
     }
 #endif
     qmlwindow->connect(&imageWriter, SIGNAL(error(QVariant)), qmlwindow, SLOT(onError(QVariant)));

@@ -23,8 +23,16 @@ ApplicationWindow {
     required property ImageWriter imageWriter
 
     // Extend both panes under the native Mac window buttons.
-    readonly property bool unifiedTitleBar: Qt.platform.pluginName === "cocoa" && !imageWriter.isEmbeddedMode()
-    flags: unifiedTitleBar ? Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint : Qt.Window
+    readonly property bool embedded: imageWriter.isEmbeddedMode()
+    readonly property bool unifiedTitleBar: Qt.platform.pluginName === "cocoa" && !embedded
+    flags: {
+        if (embedded) return Qt.Window
+        const controls = Qt.Window | Qt.CustomizeWindowHint | Qt.WindowTitleHint
+                         | Qt.WindowSystemMenuHint | Qt.WindowCloseButtonHint | Qt.WindowMinimizeButtonHint
+        // On macOS the green button zooms within the size limits.
+        return unifiedTitleBar ? controls | Qt.WindowMaximizeButtonHint
+                                 | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint : controls
+    }
     topPadding: unifiedTitleBar ? 0 : SafeArea.margins.top
 
     // Whether to show the landing Language Selection step (set from C++)
@@ -34,10 +42,16 @@ ApplicationWindow {
     // Expose overlay root to child components for dialog parenting
     readonly property alias overlayRootItem: overlayRoot
 
-    width: imageWriter.isEmbeddedMode() ? -1 : Style.scaled(1040)
-    height: imageWriter.isEmbeddedMode() ? -1 : Style.scaled(690)
-    minimumWidth: imageWriter.isEmbeddedMode() ? -1 : Style.scaled(760)
-    minimumHeight: imageWriter.isEmbeddedMode() ? -1 : Style.scaled(580)
+    // Leave room around the window, including on smaller laptop displays.
+    // A virtual desktop can span several screens, so also bound it by this screen.
+    readonly property int availableWidth: Math.min(Screen.width, Screen.desktopAvailableWidth)
+    readonly property int availableHeight: Math.min(Screen.height, Screen.desktopAvailableHeight)
+    maximumWidth: embedded ? Screen.width : Math.min(Style.scaled(1152), Math.floor(availableWidth * 0.9))
+    maximumHeight: embedded ? Screen.height : Math.min(Style.scaled(864), Math.floor(availableHeight * 0.9))
+    minimumWidth: embedded ? -1 : Math.min(Style.scaled(760), maximumWidth)
+    minimumHeight: embedded ? -1 : Math.min(Style.scaled(580), maximumHeight)
+    width: embedded ? -1 : Math.min(Style.scaled(965), maximumWidth)
+    height: embedded ? -1 : Math.min(Style.scaled(734), maximumHeight)
 
     // The stock Material controls (text fields, combo boxes, check boxes,
     // menus, busy indicators) take their colours from here, so they follow
@@ -167,9 +181,6 @@ ApplicationWindow {
         DragHandler {
             target: null
             onActiveChanged: if (active) window.startSystemMove()
-        }
-        TapHandler {
-            onDoubleTapped: window.visibility === Window.Maximized ? window.showNormal() : window.showMaximized()
         }
     }
 

@@ -29,7 +29,7 @@ Item {
 
     // === THEME ===
     // Keep the stored preference separate from the resolved system appearance.
-    property string themeMode: "system"
+    property string themeMode: "dark"
     readonly property var themeOptions: [
         { key: "light", name: qsTr("Light") },
         { key: "dark", name: qsTr("Dark") },
