@@ -123,6 +123,9 @@ public:
     /** Returns true if the given version string is an LTS release. */
     Q_INVOKABLE bool isLtsVersion(const QString &version) const;
 
+    /** Publication date from the release list, or an empty string if unknown. */
+    Q_INVOKABLE QString releaseDate(const QString &version) const;
+
     /** Unique architectures available for the given version. */
     Q_INVOKABLE QStringList archesForVersion(const QString &version) const;
 

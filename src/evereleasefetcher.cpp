@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocale>
 #include <QMap>
 #include <QPair>
 #include <QRegularExpression>
@@ -478,6 +479,15 @@ bool EveReleaseFetcher::isLtsVersion(const QString &version) const
             return r.isLts;
     }
     return false;
+}
+
+QString EveReleaseFetcher::releaseDate(const QString &version) const
+{
+    for (const ReleaseInfo &release : _releases) {
+        if (release.version == version)
+            return QLocale().toString(release.publishedAt.date(), QStringLiteral("MMM d, yyyy"));
+    }
+    return {};
 }
 
 // ── Cascading combo helpers ───────────────────────────────────────────────────
