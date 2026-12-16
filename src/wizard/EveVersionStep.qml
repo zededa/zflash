@@ -12,6 +12,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import "../qmlcomponents"
 
@@ -24,7 +25,6 @@ WizardStepBase {
     required property var wizardContainer
 
     title: qsTr("Choose an image")
-    subtitle: qsTr("Select an EVE-OS release or a local file.")
 
     showBackButton: false
     nextButtonText: qsTr("Choose destination")
@@ -259,37 +259,59 @@ WizardStepBase {
         }
     }
 
-    // ── Content ────────────────────────────────────────────────────────────
+    component SourceTab: TabButton {
+        id: source
+        implicitHeight: Style.scaled(31)
+        implicitWidth: Math.max(Style.scaled(116), implicitContentWidth + Style.spacingExtraLarge)
+        padding: 0
+        topInset: 0
+        bottomInset: 0
+        hoverEnabled: true
+        Accessible.role: Accessible.PageTab
+        Accessible.name: text
+        contentItem: Text {
+            text: source.text
+            font.family: Style.fontFamily
+            font.pixelSize: Style.scaled(13)
+            font.weight: Style.fontWeightMedium
+            color: source.checked || source.hovered ? Style.text : Style.muted
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: Style.spacingTiny
+            color: source.checked ? Style.segmentSelected
+                 : source.hovered ? Style.tint(Style.segmentTrack, Style.text, 0.07) : "transparent"
+            border.width: source.visualFocus ? Style.focusOutlineWidth : source.checked ? 1 : 0
+            border.color: source.visualFocus ? Style.focusOutlineColor : Style.tint(color, Style.text, 0.06)
+        }
+    }
+
+    headerAccessory: [
+        Basic.TabBar {
+            id: tabBar
+            padding: Style.scaled(3)
+            spacing: Style.spacingXXSmall
+            implicitWidth: 2 * Math.max(releaseTab.implicitWidth, localTab.implicitWidth) + spacing + 2 * padding
+            implicitHeight: releaseTab.implicitHeight + 2 * padding
+            background: Rectangle {
+                radius: Style.controlBorderRadius
+                color: Style.segmentTrack
+            }
+            onCurrentIndexChanged: {
+                tabPages.contentY = 0
+                if (currentIndex === 0) root._scheduleSync()
+                else Qt.callLater(root.rebuildFocusOrder)
+            }
+            SourceTab { id: releaseTab; text: qsTr("Releases") }
+            SourceTab { id: localTab; text: qsTr("Local file") }
+        }
+    ]
+
     content: [
         ColumnLayout {
             anchors.fill: parent
             spacing: 0
-
-            // Tab selector pinned to top
-            TabBar {
-                id: tabBar
-                onCurrentIndexChanged: {
-                    tabPages.contentY = 0
-                    if (currentIndex === 0) root._scheduleSync()
-                    else Qt.callLater(root.rebuildFocusOrder)
-                }
-                Layout.fillWidth: true
-                spacing: Style.scaled(26)
-                // A hairline under the tabs; the selected tab draws its accent
-                // underline on top of it
-                background: Item {
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: 1
-                        color: Style.border
-                    }
-                }
-
-                ImTabButton { id: releaseTab; text: qsTr("Releases"); iconName: "cloud" }
-                ImTabButton { id: localTab; text: qsTr("Local file"); iconName: "folder" }
-            }
 
             // Tab pages
             Flickable {

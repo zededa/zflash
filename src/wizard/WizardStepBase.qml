@@ -88,7 +88,7 @@ FocusScope {
         readonly property int headingInset: heading.visible
             ? Math.min(Style.scaled(32), Math.max(0, (root.height - Style.scaled(644)) / 4)) : 0
         anchors.topMargin: Math.max(root.pageMargin + headingInset, root.SafeArea.margins.top)
-        anchors.bottomMargin: compact ? Style.spacingSmallPlus : Style.scaled(19)
+        anchors.bottomMargin: root.compact ? Style.spacingSmallPlus : Style.scaled(19)
         spacing: root.compact ? Style.spacingSmallPlus : Style.scaled(19)
         
         // Keep any step-specific actions beside the title and the subtitle below.
@@ -98,9 +98,12 @@ FocusScope {
             spacing: Style.spacingSmall
             visible: (root.title && root.title.length > 0) || (root.subtitle && root.subtitle.length > 0)
 
-            RowLayout {
+            GridLayout {
                 Layout.fillWidth: true
-                spacing: Style.spacingMedium
+                columns: headerAccessoryArea.visible
+                         && width < titleText.implicitWidth + headerAccessoryArea.implicitWidth + columnSpacing ? 1 : 2
+                columnSpacing: Style.spacingMedium
+                rowSpacing: Style.spacingSmallPlus
 
                 MarqueeText {
                     id: titleText
