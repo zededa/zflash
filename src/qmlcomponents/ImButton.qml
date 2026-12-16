@@ -49,10 +49,11 @@ Button {
                             : hovered || down ? Style.buttonHoveredBackgroundColor : Style.buttonBackgroundColor
     property color outlineColor: danger && enabled ? Style.errBorder : Style.buttonBorderColor
     property color focusColor: Style.focusOutlineColor
+    property real cornerRadius: Style.controlBorderRadius
 
     background: Rectangle {
         color: control.fillColor
-        radius: (control.imageWriter && control.imageWriter.isEmbeddedMode()) ? Style.buttonBorderRadiusEmbedded : Style.controlBorderRadius
+        radius: (control.imageWriter && control.imageWriter.isEmbeddedMode()) ? Style.buttonBorderRadiusEmbedded : control.cornerRadius
         border.color: control.visualFocus ? control.focusColor : control.outlineColor
         border.width: control.visualFocus ? Style.focusOutlineWidth : 1
         opacity: control.enabled || control.highlighted ? 1.0 : 0.6

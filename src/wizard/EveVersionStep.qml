@@ -28,7 +28,6 @@ WizardStepBase {
 
     showBackButton: false
     nextButtonText: qsTr("Choose destination")
-    showVerificationHint: true
     showForwardArrow: true
     showNextButton: true
     nextButtonEnabled: {

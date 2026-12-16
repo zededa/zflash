@@ -40,7 +40,6 @@ FocusScope {
     
     readonly property bool compact: width < Style.scaled(720) || height < Style.scaled(630)
     readonly property int pageMargin: compact ? Style.stepContentMargins : Style.scaled(36)
-    property bool showVerificationHint: false
     property bool showForwardArrow: false
     property string title: ""
     property string subtitle: ""
@@ -171,7 +170,6 @@ FocusScope {
             
             // Embedded mode network info on the left
             Text {
-                id: networkInfoLabel
                 text: root.networkInfoText
                 font.pointSize: Style.fontSizeCaption
                 font.family: Style.fontFamily
@@ -180,18 +178,6 @@ FocusScope {
                 Layout.alignment: Qt.AlignVCenter
                 elide: Text.ElideRight
                 Layout.maximumWidth: parent.width * 0.4  // Don't let it take up too much space
-            }
-            
-            RowLayout {
-                visible: root.showVerificationHint && !networkInfoLabel.visible && root.width > Style.scaled(475)
-                spacing: Style.spacingTiny
-                ImIcon { name: "shield"; color: Style.accentText; size: Style.scaled(17) }
-                Text {
-                    text: qsTr("Verification enabled")
-                    color: Style.muted
-                    font.family: Style.fontFamily
-                    font.pixelSize: Style.scaled(13)
-                }
             }
 
             // Custom button container - a nested RowLayout for steps that need custom button layouts
@@ -261,8 +247,13 @@ FocusScope {
 
             ImButtonRed {
                 id: nextButton
+                // Keep the arrow inside a single hit target. Cancel uses the standard button.
+                hoverEnabled: true
+                cornerRadius: root.showForwardArrow ? height / 2 : Style.controlBorderRadius
+                rightPadding: root.showForwardArrow ? Style.spacingTiny : Style.spacingLarge
+                focusColor: labelColor
                 contentItem: RowLayout {
-                    spacing: Style.spacingSmallPlus
+                    spacing: Style.spacingMedium
                     Text {
                         text: nextButton.text
                         font: nextButton.font
@@ -271,11 +262,24 @@ FocusScope {
                         horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideRight
                     }
-                    ImIcon {
+                    Rectangle {
                         visible: root.showForwardArrow
-                        name: "arrow-right"
-                        size: Style.scaled(18)
-                        color: nextButton.labelColor
+                        implicitWidth: Style.scaled(28)
+                        implicitHeight: implicitWidth
+                        radius: width / 2
+                        color: nextButton.enabled ? nextButton.labelColor : Style.buttonBorderColor
+                        scale: !nextButton.enabled || PlatformHelper.prefersReducedMotion() ? 1
+                               : nextButton.down ? 0.9 : nextButton.hovered ? 1.07 : 1
+                        Behavior on scale {
+                            NumberAnimation { duration: 130; easing.type: Easing.OutCubic }
+                        }
+                        ImIcon {
+                            anchors.centerIn: parent
+                            name: "arrow-right"
+                            size: Style.scaled(17)
+                            strokeWidth: 2.3
+                            color: nextButton.enabled ? nextButton.fillColor : nextButton.labelColor
+                        }
                     }
                 }
                 text: root.nextButtonText
