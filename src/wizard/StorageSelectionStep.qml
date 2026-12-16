@@ -20,12 +20,15 @@ WizardStepBase {
     required property var wizardContainer
     
     title: qsTr("Choose a destination")
-    subtitle: qsTr("Select a drive or save the installer as a file.")
+    readonly property bool fileMode: destinationTabs.currentIndex === 1
+    property bool changingFile: false
     showForwardArrow: true
     nextButtonText: wizardContainer.writeAnotherMode ? qsTr("Review choices") : qsTr("Configure device")
     showNextButton: true
-    nextButtonEnabled: wizardContainer.hasDestination && !root.saveFileError &&
-                       (wizardContainer.saveToFile || !root.enumerationErrorMessage)
+    nextButtonEnabled: fileMode
+        ? wizardContainer.saveToFile && !changingFile && !saveFileError
+        : wizardContainer.selectedDeviceId.length > 0 && !enumerationErrorMessage
+    initialFocusItem: fileMode ? fileTab : driveTab
 
     // Forward the nextClicked signal as next() function
     // Only auto-advance if no system drive confirmation dialog is needed
@@ -34,7 +37,7 @@ WizardStepBase {
     }
     
     function conditionalNext() {
-        if (!root.nextButtonEnabled || !isStorageItemSelectable(dstlist.currentIndex)) return
+        if (root.fileMode || !root.nextButtonEnabled || !isStorageItemSelectable(dstlist.currentIndex)) return
         var row = dstlist.model.get(dstlist.currentIndex)
         if (!row.isSystem && row.device === wizardContainer.selectedDeviceId)
             root.nextClicked()
@@ -48,15 +51,14 @@ WizardStepBase {
     property bool hasAnyVisibleRows: false
     
     Component.onCompleted: {
-        // Register both drive selection and the file alternative.
-        root.registerFocusGroup("storage_list", function(){
-            return [dstlist, filterSystemDrives, saveAsFileButton]
+        destinationTabs.setCurrentIndex(root.wizardContainer.saveToFile ? 1 : 0)
+        root.registerFocusGroup("destination", function() {
+            var items = [driveTab, fileTab, filterSystemDrives, dstlist, saveAsFileButton]
+            for (var i = 0; i < formatRepeater.count; ++i)
+                items.push(formatRepeater.itemAt(i))
+            return items
         }, 0)
-        
-        // Set the initial focus item to the ListView
-        // Initial focus will automatically go to title, then first control (handled by WizardStepBase)
-        
-        // Initialize hasValidStorageOptions
+
         root.enumerationErrorMessage = root.imageWriter.getDriveList().lastError || ""
         root.updateStorageStatus()
         if (root.wizardContainer.selectedDeviceId.length) {
@@ -74,12 +76,13 @@ WizardStepBase {
     // Watch for device removal - when selectedStorageName becomes empty, clear the currentIndex
     // This ensures that when a device is re-inserted, it won't appear highlighted but not actually selected
     Connections {
-        target: wizardContainer
+        target: root.wizardContainer
         function onSelectedStorageNameChanged() {
-            if (!wizardContainer.selectedStorageName || wizardContainer.selectedStorageName.length === 0) {
+            if (!root.wizardContainer.selectedStorageName) {
                 // Device was removed - clear the visual selection and ensure next button is disabled
                 dstlist.currentIndex = -1
                 root.saveFileError = ""
+                root.changingFile = false
             }
         }
     }
@@ -98,33 +101,63 @@ WizardStepBase {
         }
     }
     
-    // Removed drive list polling calls; backend handles device updates
-    
+    // The software renderer needs an opaque backing for a clipped layer.
+    component ScrollBackground: Rectangle {
+        anchors.fill: parent
+        z: -1
+        visible: parent.layer.enabled
+        color: Style.mainBackgroundColor
+    }
+
     // Content
     content: [
     ColumnLayout {
         anchors.fill: parent
         spacing: Style.spacingSmallPlus
 
-        // Error banner for drive enumeration failures
-        ImBanner {
-            id: enumerationErrorBanner
+        GridLayout {
+            id: destinationHeader
             Layout.fillWidth: true
-            visible: root.enumerationErrorMessage.length > 0
-            kind: "err"
-            text: qsTr("Could not list storage devices: %1").arg(root.enumerationErrorMessage)
-            Accessible.role: Accessible.AlertMessage
-            Accessible.name: qsTr("Error: Could not list storage devices. %1").arg(root.enumerationErrorMessage)
-        }
+            columns: width < driveTab.implicitWidth + fileTab.implicitWidth + destinationTabs.spacing
+                           + filterSystemDrives.implicitWidth + columnSpacing ? 1 : 2
+            columnSpacing: Style.spacingLarge
+            rowSpacing: Style.spacingXSmall
 
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Style.spacingSmall
+            TabBar {
+                id: destinationTabs
+                Layout.fillWidth: true
+                spacing: Style.scaled(26)
+                Accessible.name: qsTr("Destination type")
+                onCurrentIndexChanged: {
+                    root.changingFile = false
+                    Qt.callLater(root.rebuildFocusOrder)
+                }
+                background: Item {
+                    Rectangle {
+                        height: 1
+                        width: destinationHeader.width
+                        anchors.bottom: parent.bottom
+                        color: Style.border
+                    }
+                }
+                ImTabButton { id: driveTab; text: qsTr("USB drive"); iconName: "drive" }
+                ImTabButton { id: fileTab; text: qsTr("Save as a file"); iconName: "folder" }
+            }
 
             ImSwitch {
                 id: filterSystemDrives
+                visible: !root.fileMode
+                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                 checked: true
                 text: qsTr("Exclude system drives")
+                contentItem: Text {
+                    text: filterSystemDrives.text
+                    font.family: Style.fontFamily
+                    font.pixelSize: Style.scaled(13)
+                    color: Style.muted
+                    verticalAlignment: Text.AlignVCenter
+                    Accessible.ignored: true
+                }
                 Accessible.description: qsTr("Turn off to include system drives in the list.")
 
                 onToggled: {
@@ -147,22 +180,35 @@ WizardStepBase {
                     Qt.callLater(root.updateStorageStatus)
                 }
             }
-            Item { Layout.fillWidth: true }
-            Text {
-                text: qsTr("Updates automatically")
-                font.family: Style.fontFamily
-                font.pointSize: Style.fontSizeDescription
-                color: Style.muted
-            }
+        }
+
+        ImBanner {
+            Layout.fillWidth: true
+            visible: !root.fileMode && root.enumerationErrorMessage.length > 0
+            kind: "err"
+            text: qsTr("Could not list storage devices: %1").arg(root.enumerationErrorMessage)
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: qsTr("Error: Could not list storage devices. %1").arg(root.enumerationErrorMessage)
+        }
+
+        ImBanner {
+            Layout.fillWidth: true
+            text: root.fileMode ? root.saveFileError : root.wizardContainer.destinationNotice
+            visible: text.length > 0
+            kind: root.fileMode ? "err" : "info"
         }
 
         SelectionListView {
             id: dstlist
+            visible: !root.fileMode
+            // Keep vector icons inside the viewport on the software renderer.
+            layer.enabled: GraphicsInfo.api === GraphicsInfo.Software && contentHeight > height
+            ScrollBackground { parent: dstlist }
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.maximumHeight: Layout.preferredHeight
-            Layout.preferredHeight: root.hasAnyVisibleRows ? Math.max(Style.scaled(86), contentHeight) : Style.scaled(142)
-            Layout.minimumHeight: Style.scaled(86)
+            Layout.preferredHeight: root.hasAnyVisibleRows ? contentHeight : Style.scaled(310)
+            Layout.minimumHeight: root.hasAnyVisibleRows ? Style.scaled(72) : emptyState.implicitHeight
             model: root.imageWriter.getDriveList()
             delegate: dstdelegate
             keyboardAutoAdvance: true
@@ -225,7 +271,7 @@ WizardStepBase {
                     
                     // Then advance to next step if possible (same as pressing Return)
                     Qt.callLater(function() {
-                        if (root.nextButtonEnabled && item && !item.isSystem && item.isChosen) {
+                        if (!root.fileMode && root.nextButtonEnabled && item && !item.isSystem && item.isChosen) {
                             root.nextClicked()
                         }
                     })
@@ -237,86 +283,85 @@ WizardStepBase {
                 root.updateStorageStatus()
             }
             
-            // Shown when there is nothing to pick from. Also read by screen readers.
-            Label {
-                id: noDevicesLabel
-                anchors.fill: parent
-                anchors.margins: Style.cardPadding
-                visible: !root.hasValidStorageOptions && !root.hasAnyVisibleRows
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-                wrapMode: Text.WordWrap
-                font.family: Style.fontFamily
-                font.pointSize: Style.fontSizeFormLabel
-                color: Style.muted
-                text: root.enumerationErrorMessage ? "" : root.getStorageStatusMessage()
+            Column {
+                id: emptyState
+                anchors.centerIn: parent
+                width: Math.max(0, parent.width - 2 * Style.cardPadding)
+                spacing: Style.spacingTiny
+                visible: !root.hasAnyVisibleRows && !root.enumerationErrorMessage
                 Accessible.role: Accessible.StatusBar
-                Accessible.name: text
-                Accessible.ignored: false
-                
-                // Force accessibility update when text changes
-                onTextChanged: {
-                    if (visible) {
-                        // Briefly toggle focus to force screen reader update
-                        Accessible.ignored = true
-                        Qt.callLater(function() {
-                            Accessible.ignored = false
-                        })
-                    }
+                Accessible.name: emptyTitle.text + ". " + emptyDetail.text
+
+                ImIcon {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    name: "drive"
+                    color: Style.muted
+                    size: Style.scaled(36)
+                    strokeWidth: 1.7
+                    Accessible.ignored: true
                 }
-                
-                // Announce when becomes visible
-                onVisibleChanged: {
-                    if (visible) {
-                        // Small delay to ensure the text is set before announcing
-                        Qt.callLater(function() {
-                            if (visible) {
-                                forceActiveFocus()
-                            }
-                        })
-                    }
+                Text {
+                    id: emptyTitle
+                    width: parent.width
+                    text: qsTr("No USB drives found")
+                    font.family: Style.fontFamily
+                    font.weight: Style.fontWeightSemiBold
+                    font.pixelSize: Style.scaled(18)
+                    color: Style.text
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    Accessible.ignored: true
+                }
+                Text {
+                    id: emptyDetail
+                    width: parent.width
+                    text: root.getStorageStatusMessage()
+                    font.family: Style.fontFamily
+                    font.pixelSize: Style.scaled(14)
+                    color: Style.muted
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    Accessible.ignored: true
                 }
             }
         }
 
-        ImBanner {
+        RowLayout {
             Layout.fillWidth: true
-            visible: root.saveFileError.length > 0 || root.wizardContainer.destinationNotice.length > 0
-            kind: root.saveFileError.length > 0 ? "err" : "info"
-            text: root.saveFileError || root.wizardContainer.destinationNotice
-        }
-
-        // What the image needs, so the size limits in the list make sense
-        Text {
-            Layout.fillWidth: true
-            visible: !root.wizardContainer.saveToFile && root.hasAnyVisibleRows
-            text: root.wizardContainer && root.driveImageSize > 0
-                  ? qsTr("The selected image takes %1 on the drive. Everything on the drive you choose will be erased.")
-                        .arg(root.imageWriter.formatSize(root.driveImageSize))
-                  : qsTr("Everything on the drive you choose will be erased.")
-            font.family: Style.fontFamily
-            font.pointSize: Style.fontSizeDescription
-            color: Style.muted
-            wrapMode: Text.WordWrap
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: 1
-            color: Style.border
+            visible: !root.fileMode && root.hasAnyVisibleRows
+            spacing: Style.spacingTiny
+            ImIcon {
+                name: "alert"
+                color: Style.muted
+                size: Style.scaled(15)
+                Accessible.ignored: true
+            }
+            Text {
+                Layout.fillWidth: true
+                text: root.driveImageSize > 0
+                      ? qsTr("The selected image takes %1 on the drive. Everything on the drive you choose will be erased.")
+                            .arg(root.imageWriter.formatSize(root.driveImageSize))
+                      : qsTr("Flashing will erase everything on the drive you select.")
+                font.family: Style.fontFamily
+                font.pointSize: Style.fontSizeDescription
+                color: Style.muted
+                wrapMode: Text.WordWrap
+            }
         }
 
         ImButton {
             id: saveAsFileButton
             readonly property var file: root.wizardContainer.saveFileInfo
+            visible: root.fileMode && !!file
+            onVisibleChanged: Qt.callLater(root.rebuildFocusOrder)
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             Layout.preferredWidth: 0
             Layout.preferredHeight: Math.max(Style.scaled(54), implicitHeight)
-            verticalPadding: file ? Style.spacingMedium : Style.spacingTiny
-            leftPadding: Style.cardPadding
-            rightPadding: Style.cardPadding
-            text: file ? qsTr("Change file…") : qsTr("Save as a file")
+            verticalPadding: Style.spacingMedium
+            leftPadding: Style.spacingXSmall
+            rightPadding: Style.spacingXSmall
+            text: root.changingFile ? CommonStrings.cancel : qsTr("Change file…")
             background: Rectangle {
                 radius: Style.controlBorderRadius
                 color: saveAsFileButton.hovered || saveAsFileButton.visualFocus ? Style.accentSoft : "transparent"
@@ -326,10 +371,9 @@ WizardStepBase {
                 ImIcon {
                     name: "folder"
                     color: Style.accentText
-                    size: Style.scaled(saveAsFileButton.file ? 22 : 19)
+                    size: Style.scaled(22)
                 }
                 ColumnLayout {
-                    visible: !!saveAsFileButton.file
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     spacing: Style.spacingXXSmall
@@ -355,30 +399,152 @@ WizardStepBase {
                     FileReplacementWarning { visible: saveAsFileButton.file?.exists ?? false }
                 }
                 Text {
-                    Layout.fillWidth: !saveAsFileButton.file
-                    text: saveAsFileButton.file ? qsTr("Change…") : saveAsFileButton.text
+                    text: root.changingFile ? CommonStrings.cancel : qsTr("Change…")
                     font.family: Style.fontFamily
                     font.weight: Style.fontWeightSemiBold
                     font.pointSize: Style.fontSizeSm
-                    color: saveAsFileButton.file ? Style.accentText : Style.text
-                }
-                ImIcon {
-                    visible: !saveAsFileButton.file
-                    name: "chevron-down"
-                    rotation: -90
-                    color: Style.text
-                    size: Style.scaled(16)
+                    color: Style.accentText
                 }
             }
-            accessibleDescription: file ? root.wizardContainer.saveFilePath
-                : qsTr("Save the image, with your configuration, as a file instead of writing it to a drive: to write it later, or for network installation.")
+            accessibleDescription: root.wizardContainer.saveFilePath
             onClicked: {
-                // One format: straight to the file name. Several: ask which.
                 var formats = root.saveFormats()
                 if (formats.length === 1)
                     root.chooseImageFile(formats[0].id)
                 else
-                    saveFormatDialog.open()
+                    root.changingFile = !root.changingFile
+            }
+        }
+
+        Flickable {
+            id: formatPane
+            visible: root.fileMode && (!root.wizardContainer.saveToFile || root.changingFile)
+            layer.enabled: GraphicsInfo.api === GraphicsInfo.Software && contentHeight > height
+            ScrollBackground { parent: formatPane }
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: contentHeight
+            Layout.maximumHeight: contentHeight
+            clip: true
+            contentWidth: width
+            contentHeight: formatList.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ImScrollBar { policy: ScrollBar.AsNeeded }
+            onVisibleChanged: {
+                contentY = 0
+                Qt.callLater(root.rebuildFocusOrder)
+            }
+
+            ColumnLayout {
+                id: formatList
+                width: Math.max(0, formatPane.width - (formatPane.contentHeight > formatPane.height ? Style.scrollBarWidth : 0))
+                spacing: 0
+
+                Text {
+                    visible: formatRepeater.count > 1
+                    Layout.fillWidth: true
+                    Layout.topMargin: Style.spacingSmall
+                    text: qsTr("Choose a file format")
+                    font.family: Style.fontFamily
+                    font.weight: Style.fontWeightSemiBold
+                    font.pixelSize: Style.scaled(18)
+                    color: Style.text
+                    Accessible.role: Accessible.Heading
+                }
+                Text {
+                    visible: formatRepeater.count > 1
+                    Layout.fillWidth: true
+                    Layout.topMargin: Style.spacingXSmall
+                    Layout.bottomMargin: Style.spacingSmall
+                    text: qsTr("Your configuration will be included in the file.")
+                    font.family: Style.fontFamily
+                    font.pixelSize: Style.scaled(14)
+                    color: Style.muted
+                    wrapMode: Text.WordWrap
+                }
+
+                Repeater {
+                    id: formatRepeater
+                    model: root.saveFormats()
+                    onCountChanged: Qt.callLater(root.rebuildFocusOrder)
+
+                    T.AbstractButton {
+                        id: formatRow
+                        required property int index
+                        required property var modelData
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        implicitHeight: formatText.implicitHeight + topPadding + bottomPadding
+                        verticalPadding: root.compact ? Style.spacingSmall : Style.spacingMedium
+                        horizontalPadding: Style.spacingXSmall
+                        activeFocusOnTab: true
+                        focusPolicy: Qt.TabFocus
+                        hoverEnabled: true
+                        onClicked: root.chooseImageFile(modelData.id)
+                        Keys.onReturnPressed: clicked()
+                        Keys.onEnterPressed: clicked()
+                        onActiveFocusChanged: {
+                            if (!activeFocus) return
+                            if (y < formatPane.contentY)
+                                formatPane.contentY = y
+                            else if (y + height > formatPane.contentY + formatPane.height)
+                                formatPane.contentY = y + height - formatPane.height
+                        }
+
+                        background: Rectangle {
+                            color: formatRow.hovered ? Style.surface : "transparent"
+                            border.width: formatRow.visualFocus ? Style.focusOutlineWidth : 0
+                            border.color: Style.focusOutlineColor
+                            Rectangle {
+                                visible: formatRow.index > 0
+                                width: parent.width
+                                height: 1
+                                color: Style.border
+                            }
+                        }
+                        contentItem: RowLayout {
+                            spacing: Style.spacingMedium
+                            ImIcon {
+                                name: "file"
+                                size: Style.scaled(20)
+                                color: Style.muted
+                            }
+                            ColumnLayout {
+                                id: formatText
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                spacing: Style.spacingXSmall
+                                Text {
+                                    text: formatRow.modelData.title
+                                    font.family: Style.fontFamily
+                                    font.pixelSize: Style.scaled(16)
+                                    font.weight: Style.fontWeightSemiBold
+                                    color: Style.text
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: formatRow.modelData.detail
+                                    font.family: Style.fontFamily
+                                    font.pixelSize: Style.scaled(14)
+                                    color: Style.muted
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                }
+                            }
+                            ImIcon {
+                                name: "chevron-down"
+                                rotation: -90
+                                color: Style.muted
+                                size: Style.scaled(16)
+                            }
+                        }
+                        Accessible.role: Accessible.Button
+                        Accessible.name: modelData.title
+                        Accessible.description: modelData.detail
+                        Accessible.onPressAction: clicked()
+                    }
+                }
             }
         }
         Item { Layout.fillHeight: true; Layout.preferredHeight: 0 }
@@ -511,114 +677,9 @@ WizardStepBase {
         else
             w.saveFilePath = path
         w.selectedStorageName = qsTr("File %1").arg(fileName)
-    }
-
-    // Which kind of file to save
-    BaseDialog {
-        id: saveFormatDialog
-        imageWriter: root.imageWriter
-        parent: root.wizardContainer && root.wizardContainer.overlayRootRef ? root.wizardContainer.overlayRootRef : Overlay.overlay
-        anchors.centerIn: parent
-
-        property var formats: []
-
-        function escapePressed() {
-            saveFormatDialog.close()
-        }
-
-        onAboutToShow: formats = root.saveFormats()
-
-        Component.onCompleted: {
-            registerFocusGroup("formats", function() {
-                var items = []
-                for (var i = 0; i < formatRepeater.count; i++)
-                    items.push(formatRepeater.itemAt(i))
-                return items
-            }, 0)
-            registerFocusGroup("buttons", function() { return [saveFormatCancel] }, 1)
-        }
-        onOpened: rebuildFocusOrder()
-
-        Text {
-            text: qsTr("Save as a file")
-            font.family: Style.fontFamily
-            font.pointSize: Style.fontSizeHeading
-            font.weight: Style.fontWeightSemiBold
-            color: Style.text
-            Layout.fillWidth: true
-            Accessible.role: Accessible.Heading
-        }
-        Text {
-            text: qsTr("Your configuration is included. Choose what you need the file for.")
-            font.family: Style.fontFamily
-            font.pointSize: Style.fontSizeDescription
-            color: Style.muted
-            wrapMode: Text.WordWrap
-            Layout.fillWidth: true
-        }
-
-        Repeater {
-            id: formatRepeater
-            model: saveFormatDialog.formats
-
-            T.AbstractButton {
-                id: formatRow
-                required property var modelData
-                Layout.fillWidth: true
-                Layout.preferredWidth: Style.scaled(460)
-                padding: Style.spacingSmallPlus
-                implicitHeight: formatText.implicitHeight + topPadding + bottomPadding
-                activeFocusOnTab: true
-                focusPolicy: Qt.TabFocus
-                hoverEnabled: true
-                onClicked: {
-                    saveFormatDialog.close()
-                    root.chooseImageFile(formatRow.modelData.id)
-                }
-                Keys.onReturnPressed: clicked()
-                Keys.onEnterPressed: clicked()
-
-                background: Rectangle {
-                    radius: Style.controlBorderRadius
-                    color: formatRow.hovered || formatRow.activeFocus ? Style.accentSoft : Style.surface
-                    border.width: formatRow.activeFocus ? 2 : 1
-                    border.color: formatRow.hovered || formatRow.activeFocus ? Style.accent : Style.border
-                }
-                contentItem: ColumnLayout {
-                    id: formatText
-                    spacing: Style.spacingXXSmall
-                    Text {
-                        text: formatRow.modelData.title
-                        font.family: Style.fontFamily
-                        font.pointSize: Style.fontSizeFormLabel
-                        font.weight: Style.fontWeightSemiBold
-                        color: Style.text
-                        Layout.fillWidth: true
-                    }
-                    Text {
-                        text: formatRow.modelData.detail
-                        font.family: Style.fontFamily
-                        font.pointSize: Style.fontSizeDescription
-                        color: Style.muted
-                        wrapMode: Text.WordWrap
-                        Layout.fillWidth: true
-                    }
-                }
-
-                Accessible.role: Accessible.Button
-                Accessible.name: formatRow.modelData.title
-                Accessible.description: formatRow.modelData.detail
-                Accessible.onPressAction: clicked()
-            }
-        }
-
-        ImDialogActions {
-            ImButton {
-                id: saveFormatCancel
-                text: CommonStrings.cancel
-                onClicked: saveFormatDialog.close()
-            }
-        }
+        root.changingFile = false
+        destinationTabs.setCurrentIndex(1)
+        saveAsFileButton.forceActiveFocus()
     }
 
     ImSaveFileDialog {
@@ -674,7 +735,7 @@ WizardStepBase {
             }
             
             width: dstlist.width
-            height: shouldHide ? 0 : Style.scaled(86)
+            height: shouldHide ? 0 : Style.scaled(72)
             visible: !shouldHide
 
             readonly property bool isCurrent: dstlist.currentIndex === dstitem.index
@@ -687,13 +748,18 @@ WizardStepBase {
                 id: dstbgrect
                 anchors.fill: parent
                 anchors.rightMargin: dstlist.contentHeight > dstlist.height ? Style.scrollBarWidth : 0
-                anchors.bottomMargin: Style.spacingSmall
-                radius: Style.controlBorderRadius
-                color: dstitem.isChosen ? Style.accentSoft : dstitem.unselectable ? "transparent"
-                       : dstMouseArea.containsMouse ? Style.surface2 : Style.surface
-                border.color: dstitem.isChosen || (dstitem.isCurrent && dstlist.activeFocus)
-                              ? Style.accent : Style.border
+
+                color: dstMouseArea.containsMouse && !dstitem.unselectable ? Style.surface : "transparent"
+                border.width: dstitem.isCurrent && dstlist.activeFocus && !dstitem.isChosen ? Style.focusOutlineWidth : 0
+                border.color: Style.focusOutlineColor
                 Accessible.ignored: true
+
+                Rectangle {
+                    anchors.bottom: parent.bottom
+                    width: parent.width
+                    height: 1
+                    color: Style.border
+                }
 
                 MouseArea {
                     id: dstMouseArea
@@ -719,28 +785,19 @@ WizardStepBase {
                 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: Style.cardPadding
-                    anchors.rightMargin: Style.cardPadding
-                    spacing: Style.spacingSmallPlus
-                    
-                    // Storage icon in a rounded tile
-                    Rectangle {
-                        Layout.preferredWidth: Style.scaled(38)
-                        Layout.preferredHeight: Style.scaled(38)
-                        radius: Style.controlBorderRadius
-                        color: dstitem.isCurrent ? Style.surface : Style.surface2
+                    anchors.leftMargin: Style.spacingXSmall
+                    anchors.rightMargin: Style.spacingXSmall
+                    spacing: Style.spacingLarge
 
-                        ImIcon {
-                            anchors.centerIn: parent
-                            size: Style.scaled(20)
-                            color: dstitem.isCurrent ? Style.accentText : Style.muted
-                            name: dstitem.isFastbootStorage ? (dstitem.fastbootStorageType === "nvme" ? "drive" : "sd-card")
-                                : dstitem.isUsb || dstitem.isRpiboot ? "usb"
-                                : dstitem.isScsi ? "drive"
-                                : "sd-card"
-                        }
+                    ImIcon {
+                        size: Style.scaled(21)
+                        color: dstitem.isChosen ? Style.accentText : Style.muted
+                        name: dstitem.isFastbootStorage ? (dstitem.fastbootStorageType === "nvme" ? "drive" : "sd-card")
+                            : dstitem.isUsb || dstitem.isRpiboot ? "usb"
+                            : dstitem.isScsi ? "drive"
+                            : "sd-card"
                     }
-                    
+
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: Style.spacingXXSmall
@@ -788,7 +845,7 @@ WizardStepBase {
                     }
                     Rectangle {
                         visible: !dstitem.unselectable
-                        implicitWidth: Style.scaled(21)
+                        implicitWidth: Style.scaled(18)
                         implicitHeight: implicitWidth
                         radius: width / 2
                         color: dstitem.isChosen ? Style.accent : "transparent"
@@ -896,8 +953,8 @@ WizardStepBase {
         if (hasOnlyReadOnlyDevices) return qsTr("These drives are read-only. Connect a writable USB drive.")
         if (hasAnyVisibleRows && !hasValidStorageOptions) return tooSmallText()
         if (driveImageSize > 0)
-            return qsTr("Connect a USB drive with at least %1 of usable space. It will appear here automatically.").arg(imageWriter.formatSize(driveImageSize))
-        return qsTr("Connect a writable USB drive. It will appear here automatically.")
+            return qsTr("Connect a writable drive with at least %1 of usable space.").arg(imageWriter.formatSize(driveImageSize))
+        return qsTr("Connect a writable drive to see it here.")
     }
 
     // Stern confirmation when disabling system drive filtering

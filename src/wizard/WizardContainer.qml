@@ -37,10 +37,16 @@ Item {
     // Current step — starts at 0, driven by nextStep() / previousStep()
     property int currentStep: 0
 
+    // Browsing the other destination tab keeps the previous choice until
+    // it is replaced, but only the visible choice can advance the wizard.
+    readonly property StorageSelectionStep destinationStep: wizardStack.currentItem as StorageSelectionStep
+    readonly property bool destinationReady: !destinationStep || destinationStep.nextButtonEnabled
+    readonly property bool reviewingFile: destinationStep ? destinationStep.fileMode : saveToFile
+
     // Completion is the result of the fourth step, not another input.
     readonly property var stepNames: [
         qsTr("Image"), qsTr("Destination"), qsTr("Configuration"),
-        saveToFile ? qsTr("Review & save") : qsTr("Review & flash")
+        reviewingFile ? qsTr("Review & save") : qsTr("Review & flash")
     ]
     readonly property var stepDetails: [
         useLocalImage ? eveLocalImagePath.split("/").pop() : eveVersion ? "EVE-OS " + eveVersion.replace(/-lts$/i, "") : "",
@@ -65,6 +71,7 @@ Item {
         permissibleStepsBitmap |= (1 << stepIndex)
     }
     function isStepPermissible(stepIndex) {
+        if (stepIndex > currentStep && !destinationReady) return false
         return (permissibleStepsBitmap & (1 << stepIndex)) !== 0
     }
     function invalidateStepsFrom(fromStepIndex) {
@@ -410,6 +417,7 @@ Item {
             step = Math.min(step, stepStorageSelection)
         }
         if (step > currentStep) {
+            if (!destinationReady) return
             if (currentStep === stepEveVersion) {
                 var image = wizardStack.currentItem
                 if (!image.nextButtonEnabled) return

@@ -74,9 +74,9 @@ These screenshots use sample release and storage data.
 
 1. **Version** — Select an EVE-OS version from the dropdown (from the maintained catalog, newest first). Only LTS releases are shown (tags ending in `-lts`, e.g. `17.0.1-lts`), one entry per LTS line. Choose the **Target processor**, **Hypervisor** and **Device model** when multiple choices are available. **Generic hardware** selects the generic image. ZFlash shows the resulting filename and required drive size. For [OnLogic FR201](#onlogic-fr201-platform-list-arm64kvm), choose **ARM** and **KVM**, then select the model that matches your hardware. Going back to this page later keeps what you chose. Or switch to the _Use local image file_ tab to pick a `.raw`, `.img`, `.raw.zst` or `.iso` file you already have (useful for non-LTS builds, and for an image you saved earlier).
 
-2. **Storage** — Select the target USB drive. Drives that are too small for the image, or read-only, are marked and cannot be selected. System drives are hidden unless you turn off _Exclude system drives_. Double-check the device name and size before continuing: everything on the drive will be erased.
+2. **Destination** — On the **USB drive** tab, select the drive you want to flash. ZFlash marks read-only drives and drives that are too small and prevents you from selecting them. System drives stay hidden unless you turn off _Exclude system drives_. Check the device name and size carefully. Flashing erases everything on the selected drive.
 
-   Instead of a drive you can save a file with **Save as file…**. Your configuration is included. The formats:
+   To save a configured image, open **Save as a file**, choose an available format and pick a filename. Switching tabs keeps your selection until you choose a new destination. You can only continue from the tab with the selected destination.
 
    | Format | Use |
    |---|---|
