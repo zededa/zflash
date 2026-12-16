@@ -5,7 +5,6 @@
 
 import QtQuick
 import QtQuick.Window
-import QtQuick.Controls
 import QtQuick.Layouts
 import "../qmlcomponents"
 
@@ -152,11 +151,9 @@ FocusScope {
             Layout.fillHeight: true
         }
         
-        // Hairline above the buttons, edge to edge
+        // Align the divider with the page content.
         Rectangle {
             Layout.fillWidth: true
-            Layout.leftMargin: -root.pageMargin
-            Layout.rightMargin: -root.pageMargin
             Layout.topMargin: -Style.spacingXSmall
             implicitHeight: 1
             color: Style.border
@@ -247,10 +244,8 @@ FocusScope {
 
             ImButtonRed {
                 id: nextButton
-                // Keep the arrow inside a single hit target. Cancel uses the standard button.
                 hoverEnabled: true
-                cornerRadius: root.showForwardArrow ? height / 2 : Style.controlBorderRadius
-                rightPadding: root.showForwardArrow ? Style.spacingTiny : Style.spacingLarge
+                cornerRadius: root.showForwardArrow ? Style.scaled(12) : Style.controlBorderRadius
                 focusColor: labelColor
                 contentItem: RowLayout {
                     spacing: Style.spacingMedium
@@ -262,24 +257,12 @@ FocusScope {
                         horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideRight
                     }
-                    Rectangle {
+                    ImIcon {
                         visible: root.showForwardArrow
-                        implicitWidth: Style.scaled(28)
-                        implicitHeight: implicitWidth
-                        radius: width / 2
-                        color: nextButton.enabled ? nextButton.labelColor : Style.buttonBorderColor
-                        scale: !nextButton.enabled || PlatformHelper.prefersReducedMotion() ? 1
-                               : nextButton.down ? 0.9 : nextButton.hovered ? 1.07 : 1
-                        Behavior on scale {
-                            NumberAnimation { duration: 130; easing.type: Easing.OutCubic }
-                        }
-                        ImIcon {
-                            anchors.centerIn: parent
-                            name: "arrow-right"
-                            size: Style.scaled(17)
-                            strokeWidth: 2.3
-                            color: nextButton.enabled ? nextButton.fillColor : nextButton.labelColor
-                        }
+                        name: "arrow-right"
+                        size: Style.scaled(18)
+                        strokeWidth: 2.1
+                        color: nextButton.labelColor
                     }
                 }
                 text: root.nextButtonText

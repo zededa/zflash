@@ -119,32 +119,11 @@ Rectangle {
         }
 
         background: Rectangle {
-            color: control.hovered || control.down ? Style.tint(rail.color, Style.text, 0.08) : "transparent"
+            color: control.current ? Style.sidebarActiveBackgroundColor
+                 : control.hovered || control.down ? Style.tint(rail.color, Style.text, 0.08) : "transparent"
             radius: rail.wizard.imageWriter.isEmbeddedMode() ? Style.sidebarItemBorderRadiusEmbedded : Style.sidebarItemBorderRadius
             border.color: Style.focusOutlineColor
             border.width: control.visualFocus ? Style.focusOutlineWidth : 0
-
-            // The icon rail uses connectors. Expanded steps show their position in text.
-            Rectangle {
-                visible: control.current
-                opacity: 1 - rail.reveal
-                x: -rail.inset
-                anchors.verticalCenter: parent.verticalCenter
-                width: Style.scaled(3)
-                height: Style.scaled(27)
-                radius: width / 2
-                color: Style.sidebarTextOnActiveColor
-            }
-            Rectangle {
-                visible: control.step > 0
-                opacity: 1 - rail.reveal
-                x: Math.floor((Style.sidebarItemHeight - width) / 2)
-                y: -stepColumn.spacing - Style.scaled(4)
-                width: Math.max(1, Style.scaled(1))
-                height: stepColumn.spacing + Style.scaled(8)
-                color: control.completed || control.current ? Style.tint(rail.color, Style.accent, 0.75)
-                                                          : Style.tint(rail.color, Style.sidebarTextOnInactiveColor, 0.22)
-            }
         }
 
         contentItem: Item {
@@ -154,7 +133,7 @@ Rectangle {
                 ImIcon {
                     anchors.centerIn: parent
                     name: control.iconName
-                    size: Style.scaled(control.step < 0 ? 22 : 23)
+                    size: Style.scaled(20)
                     strokeWidth: 1.8
                     color: control.ink
                 }
