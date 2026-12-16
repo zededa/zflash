@@ -519,6 +519,7 @@ if(NOT BUILD_CLI_ONLY)
         wizard/DoneStep.qml
         wizard/components/CompletionConfetti.qml
         wizard/components/FileReplacementWarning.qml
+        wizard/components/ImageDetails.qml
         wizard/components/TargetProcessorPicker.qml
         wizard/components/WizardSectionContainer.qml
         wizard/components/WizardFormLabel.qml

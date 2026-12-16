@@ -9,19 +9,16 @@ import QtQuick.Templates as T
 import "../../qmlcomponents"
 import RpiImager
 
-GridLayout {
+ColumnLayout {
     id: picker
 
     required property var architectures
     required property string selection
     required property var imageWriter
-    property bool inlineHeading: false
     signal selected(string architecture)
 
     visible: architectures.length > 1
-    columns: inlineHeading ? 2 : 1
-    rowSpacing: Style.spacingSmall
-    columnSpacing: Style.spacingSmallPlus
+    spacing: Style.spacingSmallPlus
     Accessible.role: Accessible.Grouping
     Accessible.name: heading.text
 
@@ -30,18 +27,17 @@ GridLayout {
         return [help, choices.itemAt(architectures.indexOf(selection))]
     }
 
-    GridLayout {
-        columns: picker.inlineHeading ? 1 : 2
+    RowLayout {
         Layout.fillWidth: true
-        rowSpacing: 0
         Text {
             id: heading
             Layout.fillWidth: true
             text: qsTr("Target processor")
             font.family: Style.fontFamily
             font.pixelSize: Style.scaled(14)
-            font.weight: Style.fontWeightSemiBold
-            color: Style.text
+            font.weight: Style.fontWeightMedium
+            color: Style.fieldLabel
+            wrapMode: Text.WordWrap
             Accessible.role: Accessible.Heading
         }
         T.AbstractButton {
@@ -69,12 +65,11 @@ GridLayout {
 
     Rectangle {
         id: track
-        Layout.fillWidth: !picker.inlineHeading
-        Layout.preferredWidth: picker.inlineHeading ? picker.width * 0.56 : 1
+        Layout.fillWidth: true
         readonly property int inset: Style.scaled(3)
         implicitHeight: segments.implicitHeight + 2 * inset
         radius: Style.controlBorderRadius
-        color: Style.dark ? Style.tint(Style.surface, "black", 0.22) : Style.tint(Style.surface2, Style.border, 0.25)
+        color: Style.segmentTrack
         border.color: Style.tint(color, "black", 0.08)
 
         GridLayout {
@@ -99,8 +94,8 @@ GridLayout {
                                                     : modelData === "arm64" ? "arm64 · AArch64" : ""
                     text: modelData === "amd64" ? qsTr("Intel / AMD") : modelData === "arm64" ? qsTr("ARM") : modelData
                     Layout.fillWidth: true
-                    Layout.preferredWidth: modelData === "amd64" ? 112 : 100
-                    implicitHeight: Style.scaled(34)
+                    Layout.preferredWidth: 1
+                    implicitHeight: Style.scaled(39)
                     hoverEnabled: true
                     activeFocusOnTab: current
                     Accessible.role: Accessible.RadioButton
@@ -130,30 +125,19 @@ GridLayout {
 
                     background: Rectangle {
                         radius: Style.scaled(7)
-                        color: option.current ? (Style.dark ? Style.tint(Style.surface, Style.text, 0.18) : Style.surface)
+                        color: option.current ? Style.segmentSelected
                              : option.hovered ? Style.tint(track.color, Style.text, 0.07) : "transparent"
                         border.width: option.visualFocus ? Style.focusOutlineWidth : option.current ? 1 : 0
                         border.color: option.visualFocus ? Style.focusOutlineColor : Style.tint(color, Style.text, 0.06)
                     }
-                    contentItem: Item {
-                        Row {
-                            anchors.centerIn: parent
-                            spacing: Style.scaled(6)
-                            ImIcon {
-                                visible: option.current
-                                anchors.verticalCenter: parent.verticalCenter
-                                name: "check"
-                                size: Style.scaled(14)
-                                strokeWidth: 2.4
-                            }
-                            Text {
-                                text: option.text
-                                font.family: Style.fontFamily
-                                font.pixelSize: Style.scaled(14)
-                                font.weight: option.current ? Style.fontWeightSemiBold : Style.fontWeightMedium
-                                color: option.current || option.hovered ? Style.text : Style.muted
-                            }
-                        }
+                    contentItem: Text {
+                        text: option.text
+                        font.family: Style.fontFamily
+                        font.pixelSize: Style.scaled(14)
+                        font.weight: Style.fontWeightMedium
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        color: option.current || option.hovered ? Style.text : Style.muted
                     }
                 }
             }
