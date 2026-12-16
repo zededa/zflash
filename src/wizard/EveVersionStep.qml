@@ -24,7 +24,7 @@ WizardStepBase {
     required property var wizardContainer
 
     title: qsTr("Choose an image")
-    subtitle: qsTr("Select an EVE-OS release or use a file from your computer.")
+    subtitle: qsTr("Select an EVE-OS release or a local file.")
 
     showBackButton: false
     nextButtonText: qsTr("Choose destination")
@@ -303,7 +303,8 @@ WizardStepBase {
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ImScrollBar { policy: ScrollBar.AsNeeded }
                 readonly property real pageWidth: width - (contentHeight > height ? Style.scrollBarWidth + Style.spacingTiny : 0)
-                readonly property bool shortPage: height < Style.scaled(465)
+                readonly property bool shortPage: height < Style.scaled(490)
+                readonly property bool tight: height < Style.scaled(400)
 
                 // Keep keyboard navigation visible when the page needs to scroll.
                 Connections {
@@ -327,9 +328,10 @@ WizardStepBase {
                     id: releases
                     visible: tabBar.currentIndex === 0
                     width: tabPages.pageWidth
-                    spacing: root.compact ? Style.spacingTiny : Style.spacingSmallPlus
+                    readonly property bool compact: root.compact || tabPages.shortPage
+                    spacing: tabPages.tight ? Style.spacingXSmall : compact ? Style.spacingTiny : Style.spacingSmallPlus
 
-                    Item { implicitHeight: Style.spacingXSmall }
+                    Item { implicitHeight: tabPages.tight ? 0 : Style.spacingXSmall }
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -353,213 +355,278 @@ WizardStepBase {
                     Rectangle {
                         id: releasePanel
                         Layout.fillWidth: true
-                        implicitHeight: Style.scaled(root.compact ? 100 : tabPages.shortPage ? 116 : 126)
+                        implicitHeight: releaseContent.implicitHeight + verticalInset + (options.visible ? optionsInset : verticalInset)
                         color: Style.surface
                         border.color: Style.border
                         radius: Style.sectionBorderRadius
-                        readonly property bool narrow: width < Style.scaled(560)
-                        readonly property int inset: narrow ? Style.spacingLarge : Style.scaled(32)
+                        readonly property int inset: width >= Style.scaled(806) ? Style.spacingExtraLarge : Style.spacingLarge
+                        // Spend spare height on both rows, reserving room for wrapping
+                        // when the processor moves below the release and size details.
+                        readonly property int extraSpacing: Math.max(0, Math.min(Style.spacingTiny,
+                            (tabPages.height - Style.scaled(details.inlinePicker ? 340 : 400)) / 15))
+                        readonly property int verticalInset: (tabPages.tight ? Style.spacingSmallPlus : Style.scaled(18)) + 3 * extraSpacing
+                        readonly property int optionsInset: Style.spacingSmallPlus + 2 * extraSpacing
+                        readonly property color rule: Style.tint(Style.surface, Style.text, 0.09)
 
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.margins: releasePanel.inset
-                            spacing: releasePanel.narrow ? Style.spacingSmallPlus : Style.scaled(30)
+                        ColumnLayout {
+                            id: releaseContent
+                            anchors.top: parent.top
+                            anchors.topMargin: releasePanel.verticalInset
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: parent.width - 2 * releasePanel.inset
+                            spacing: 0
 
-                            ColumnLayout {
-                                Layout.preferredWidth: releasePanel.width * 0.33
-                                spacing: Style.spacingXSmall
-                                RowLayout {
-                                    spacing: Style.spacingTiny
-                                    Text {
-                                        text: "EVE-OS"
-                                        font.family: Style.fontFamily
-                                        font.pixelSize: Style.scaled(13)
-                                        font.weight: Style.fontWeightSemiBold
-                                        font.letterSpacing: 1.3
-                                        color: Style.text
+                            // Move the processor below the release and sizes as the sidebar takes space.
+                            GridLayout {
+                                id: details
+                                Layout.fillWidth: true
+                                readonly property bool inlinePicker: processorPicker.visible && releasePanel.width >= Style.scaled(697)
+                                readonly property real versionWidth: Math.round(releasePanel.width * (inlinePicker ? 0.23 : 0.38)) - 2 * releasePanel.inset
+                                columns: inlinePicker ? 5 : 3
+                                columnSpacing: releasePanel.inset
+                                rowSpacing: Style.spacingMedium
+
+                                ColumnLayout {
+                                    Layout.row: 0
+                                    Layout.column: 0
+                                    Layout.preferredWidth: details.versionWidth
+                                    Layout.maximumWidth: details.versionWidth
+                                    spacing: details.inlinePicker ? Style.spacingTiny + releasePanel.extraSpacing : Style.scaled(4)
+                                    RowLayout {
+                                        spacing: Style.spacingTiny
+                                        Text {
+                                            text: "EVE-OS"
+                                            font.family: Style.fontFamily
+                                            font.pixelSize: Style.scaled(13)
+                                            font.weight: Style.fontWeightSemiBold
+                                            font.letterSpacing: 1.3
+                                            color: Style.text
+                                        }
+                                        ImPill {
+                                            kind: "ok"
+                                            radius: 5
+                                            border.width: 0
+                                            text: qsTr("LTS")
+                                            visible: versionCombo.currentText.indexOf("-lts") >= 0
+                                        }
                                     }
-                                    ImPill {
-                                        kind: "ok"
-                                        radius: 5
-                                        border.width: 0
-                                        text: qsTr("LTS")
-                                        visible: versionCombo.currentText.indexOf("-lts") >= 0
+                                    ImComboBox {
+                                        id: versionCombo
+                                        minimumPopupWidth: Style.scaled(196)
+                                        model: releaseFetcher.versions
+                                        enabled: !releaseFetcher.loading && count > 0
+                                        leftPadding: 0
+                                        rightPadding: Style.scaled(26)
+                                        Layout.preferredWidth: Math.min(versionText.implicitWidth + rightPadding, details.versionWidth)
+                                        implicitHeight: Style.scaled(details.inlinePicker ? 40 : 36)
+                                        displayText: currentIndex >= 0 ? currentText.replace(/-lts$/i, "")
+                                                     : releaseFetcher.loading ? qsTr("Loading…") : qsTr("Select version")
+                                        Accessible.name: qsTr("EVE-OS version")
+                                        onCurrentIndexChanged: root._refreshArchModel()
+                                        background: Rectangle {
+                                            color: "transparent"
+                                            radius: Style.controlBorderRadius
+                                            border.width: versionCombo.visualFocus ? Style.focusOutlineWidth : 0
+                                            border.color: Style.focusOutlineColor
+                                        }
+                                        contentItem: Text {
+                                            id: versionText
+                                            text: versionCombo.displayText
+                                            font.family: Style.fontFamily
+                                            font.pixelSize: Style.scaled(versionCombo.currentIndex < 0 ? 16 : details.inlinePicker ? 32 : 28)
+                                            font.bold: true
+                                            font.letterSpacing: -1
+                                            verticalAlignment: Text.AlignVCenter
+                                            fontSizeMode: Text.HorizontalFit
+                                            minimumPixelSize: Style.scaled(15)
+                                            elide: Text.ElideRight
+                                            color: Style.text
+                                        }
+                                        indicator: ImIcon {
+                                            x: versionCombo.width - width
+                                            y: (versionCombo.height - height) / 2
+                                            name: "chevron-down"
+                                            rotation: versionCombo.popup.visible ? 180 : 0
+                                            size: Style.scaled(21)
+                                            color: Style.accentText
+                                        }
                                     }
                                 }
-                                ImComboBox {
-                                    id: versionCombo
-                                    minimumPopupWidth: Style.scaled(196)
-                                    model: releaseFetcher.versions
-                                    enabled: !releaseFetcher.loading && count > 0
-                                    leftPadding: 0
-                                    rightPadding: Style.scaled(26)
-                                    Layout.preferredWidth: Math.min(versionText.implicitWidth + rightPadding, releasePanel.width * 0.33)
-                                    implicitHeight: Style.scaled(49)
-                                    displayText: currentIndex >= 0 ? currentText.replace(/-lts$/i, "")
-                                                 : releaseFetcher.loading ? qsTr("Loading…") : qsTr("Select version")
-                                    Accessible.name: qsTr("EVE-OS version")
-                                    onCurrentIndexChanged: root._refreshArchModel()
-                                    background: Rectangle {
-                                        color: "transparent"
-                                        radius: Style.controlBorderRadius
-                                        border.width: versionCombo.visualFocus ? Style.focusOutlineWidth : 0
-                                        border.color: Style.focusOutlineColor
+                                Rectangle {
+                                    Layout.row: 0
+                                    Layout.column: 1
+                                    implicitWidth: 1
+                                    Layout.fillHeight: true
+                                    color: releasePanel.rule
+                                }
+                                TargetProcessorPicker {
+                                    id: processorPicker
+                                    rowSpacing: Style.spacingSmall + releasePanel.extraSpacing
+                                    Layout.fillWidth: true
+                                    Layout.row: details.inlinePicker ? 0 : 2
+                                    Layout.column: details.inlinePicker ? 2 : 0
+                                    Layout.columnSpan: details.inlinePicker ? 1 : 3
+                                    imageWriter: root.imageWriter
+                                    architectures: root.archModel
+                                    selection: root.selectedArch
+                                    inlineHeading: !details.inlinePicker && releasePanel.width >= Style.scaled(466)
+                                    enabled: !releaseFetcher.loading
+                                    onSelected: function(architecture) {
+                                        if (architecture === root.selectedArch) return
+                                        root.selectedArch = architecture
+                                        root._refreshHvModel()
                                     }
-                                    contentItem: Text {
-                                        id: versionText
-                                        text: versionCombo.displayText
-                                        font.family: Style.fontFamily
-                                        font.pixelSize: Style.scaled(versionCombo.currentIndex < 0 ? 16 : root.compact ? 32 : 37)
-                                        font.bold: true
-                                        font.letterSpacing: -1
-                                        verticalAlignment: Text.AlignVCenter
-                                        fontSizeMode: Text.HorizontalFit
-                                        minimumPixelSize: Style.scaled(15)
-                                        elide: Text.ElideRight
-                                        color: Style.text
+                                }
+
+                                Rectangle {
+                                    visible: processorPicker.visible
+                                    Layout.row: details.inlinePicker ? 0 : 1
+                                    Layout.column: details.inlinePicker ? 3 : 0
+                                    Layout.columnSpan: details.inlinePicker ? 1 : 3
+                                    Layout.fillWidth: !details.inlinePicker
+                                    Layout.fillHeight: details.inlinePicker
+                                    implicitWidth: 1
+                                    implicitHeight: 1
+                                    color: releasePanel.rule
+                                }
+                                ColumnLayout {
+                                    id: sizes
+                                    Layout.row: 0
+                                    Layout.column: details.inlinePicker ? 4 : 2
+                                    Layout.fillWidth: !details.inlinePicker
+                                    Layout.preferredWidth: Math.round(releasePanel.width * 0.38) - 2 * releasePanel.inset
+                                    spacing: Style.spacingMedium + releasePanel.extraSpacing
+                                    SizeRow {
+                                        iconName: "download"
+                                        label: qsTr("Download size")
+                                        value: root.sizeLabel(root.wizardContainer.eveDownloadSize)
                                     }
-                                    indicator: ImIcon {
-                                        x: versionCombo.width - width
-                                        y: (versionCombo.height - height) / 2
-                                        name: "chevron-down"
-                                        rotation: versionCombo.popup.visible ? 180 : 0
-                                        size: Style.scaled(21)
-                                        color: Style.accentText
+                                    SizeRow {
+                                        iconName: "drive"
+                                        label: qsTr("Minimum drive size")
+                                        value: releaseFetcher.probingImageSize ? qsTr("Checking…")
+                                             : root.sizeLabel(root.wizardContainer.eveImageSize)
                                     }
                                 }
                             }
+
                             Rectangle {
-                                implicitWidth: 1
-                                implicitHeight: Style.scaled(72)
-                                color: Style.inputBorder
-                            }
-                            ColumnLayout {
+                                visible: options.visible
                                 Layout.fillWidth: true
-                                spacing: Style.scaled(17)
-                                SizeRow {
-                                    iconName: "download"
-                                    label: qsTr("Download size")
-                                    value: root.sizeLabel(root.wizardContainer.eveDownloadSize)
-                                }
-                                SizeRow {
-                                    iconName: "drive"
-                                    label: qsTr("Minimum drive size")
-                                    value: releaseFetcher.probingImageSize ? qsTr("Checking…")
-                                         : root.sizeLabel(root.wizardContainer.eveImageSize)
-                                }
+                                Layout.topMargin: releasePanel.verticalInset
+                                Layout.bottomMargin: releasePanel.optionsInset
+                                implicitHeight: 1
+                                color: releasePanel.rule
                             }
-                        }
-                    }
 
-                    TargetProcessorPicker {
-                        id: processorPicker
-                        Layout.fillWidth: true
-                        Layout.topMargin: tabPages.shortPage ? Style.spacingXSmall : Style.spacingSmall
-                        imageWriter: root.imageWriter
-                        architectures: root.archModel
-                        selection: root.selectedArch
-                        compact: root.compact
-                        enabled: !releaseFetcher.loading
-                        onSelected: function(architecture) {
-                            if (architecture === root.selectedArch) return
-                            root.selectedArch = architecture
-                            root._refreshHvModel()
-                        }
-                    }
-
-                    RowLayout {
-                        id: selectors
-                        Layout.fillWidth: true
-                        Layout.topMargin: tabPages.shortPage ? Style.spacingXSmall : Style.spacingSmallPlus
-                        visible: hvCombo.count > 1 || platformCombo.count > 1
-                        spacing: Style.scaled(16)
-
-                        component SelectorField: ColumnLayout {
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 100
-                            spacing: Style.spacingTiny
-                        }
-
-                        SelectorField {
-                            visible: hvCombo.count > 1
-                            WizardFormLabel {
-                                text: qsTr("Hypervisor")
-                                font.weight: Style.fontWeightMedium
-                                font.pointSize: 13 * Style.fontScale
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                            ImComboBox {
-                                id: hvCombo
-                                implicitHeight: Style.scaled(45)
-                                fieldColor: Style.surface
+                            GridLayout {
+                                id: options
                                 Layout.fillWidth: true
-                                model: root.hvModel.map(h => h.toUpperCase())
-                                enabled: !releaseFetcher.loading && count > 0
-                                displayText: currentIndex >= 0 ? currentText.toUpperCase() : qsTr("—")
-                                Accessible.name: qsTr("Hypervisor")
-                                onCurrentIndexChanged: root._refreshPlatformModel()
-                            }
-                        }
+                                visible: hvCombo.count > 1 || platformCombo.count > 1 || assetPreview.hasAsset
+                                readonly property bool stacked: releasePanel.width < Style.scaled(584)
+                                // Reserve the full filename before placing it alongside the menus.
+                                readonly property real menuWidth: (hypervisorField.visible ? hypervisorField.implicitWidth + columnSpacing : 0)
+                                                               + (modelField.visible ? modelField.implicitWidth + columnSpacing : 0)
+                                readonly property bool shareLine: !stacked && menuWidth > 0
+                                                                 && menuWidth + assetPreview.fileWidth <= releaseContent.width
+                                columns: stacked ? 1 : shareLine ? 3 : 2
+                                columnSpacing: Style.spacingLarge
+                                rowSpacing: Style.spacingSmall
 
-                        SelectorField {
-                            visible: platformCombo.count > 1
-                            WizardFormLabel {
-                                text: qsTr("Device model")
-                                font.weight: Style.fontWeightMedium
-                                font.pointSize: 13 * Style.fontScale
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                            ImComboBox {
-                                id: platformCombo
-                                minimumPopupWidth: Style.scaled(286)
-                                implicitHeight: Style.scaled(45)
-                                fieldColor: Style.surface
-                                Layout.fillWidth: true
-                                model: root.platformModel.map(p => p === "generic" ? qsTr("Generic hardware") : p)
-                                enabled: !releaseFetcher.loading && count > 0
-                                displayText: currentIndex >= 0 ? currentText : qsTr("—")
-                                Accessible.name: qsTr("Device model")
-                                onCurrentIndexChanged: root._scheduleSync()
-                            }
-                        }
-                    }
-
-                    RowLayout {
-                        id: assetPreview
-                        Layout.fillWidth: true
-                        Layout.topMargin: tabPages.shortPage ? 0 : Style.spacingTiny
-                        spacing: Style.spacingTiny
-                        visible: !releaseFetcher.loading
-                                 && versionCombo.currentIndex >= 0
-                                 && root.selectedArch.length > 0
-                                 && hvCombo.currentIndex >= 0
-                                 && platformCombo.currentIndex >= 0
-                                 && root.platformModel.length > 0
-
-                        readonly property string v: visible ? (releaseFetcher.versions[versionCombo.currentIndex] || "") : ""
-                        readonly property string a: root.selectedArch
-                        readonly property string h: visible ? (root.hvModel[hvCombo.currentIndex] || "") : ""
-                        readonly property var choice: visible ? root._choice() : null
-                        readonly property string p: choice ? choice.platform : ""
-
-                        ImIcon { name: "file"; color: Style.muted; size: Style.scaled(16) }
-                        Text {
-                            Layout.fillWidth: true
-                            text: {
-                                if (!assetPreview.visible) return ""
-                                var fileName = releaseFetcher.assetFileName(assetPreview.v, assetPreview.a, assetPreview.h, assetPreview.p)
-                                if (fileName.length === 0) {
-                                    var ext = releaseFetcher.isIsoAsset(assetPreview.v, assetPreview.a, assetPreview.h, assetPreview.p)
-                                              ? "installer.iso" : "installer.raw"
-                                    fileName = assetPreview.a + "." + assetPreview.h + "." + assetPreview.p + "." + ext
+                                component OptionMenu: ImComboBox {
+                                    implicitWidth: implicitContentWidth + leftPadding + rightPadding
+                                    implicitHeight: Style.scaled(34) + releasePanel.extraSpacing
+                                    leftPadding: Style.spacingSmall
+                                    hoverEnabled: true
+                                    fieldColor: hovered || popup.visible ? Style.tint(Style.surface, Style.text, 0.07)
+                                                : Style.dark ? Style.tint(Style.surface, "black", 0.12) : Style.surface2
+                                    font.pixelSize: Style.scaled(14)
+                                    font.weight: Style.fontWeightMedium
+                                    enabled: !releaseFetcher.loading && count > 0
+                                    Layout.preferredWidth: options.stacked ? releaseContent.width * 0.56 : implicitWidth
                                 }
-                                return fileName
+
+                                component OptionLabel: Text {
+                                    font.family: Style.fontFamily
+                                    font.pixelSize: Style.scaled(13)
+                                    color: Style.muted
+                                    Layout.fillWidth: options.stacked
+                                }
+
+                                RowLayout {
+                                    id: hypervisorField
+                                    visible: hvCombo.count > 1
+                                    Layout.fillWidth: options.stacked
+                                    spacing: Style.spacingSmallPlus
+                                    OptionLabel { text: hvCombo.Accessible.name }
+                                    OptionMenu {
+                                        id: hvCombo
+                                        minimumPopupWidth: Style.scaled(137)
+                                        model: root.hvModel.map(h => h.toUpperCase())
+                                        Accessible.name: qsTr("Hypervisor")
+                                        onCurrentIndexChanged: root._refreshPlatformModel()
+                                    }
+                                }
+                                RowLayout {
+                                    id: modelField
+                                    visible: platformCombo.count > 1
+                                    Layout.fillWidth: options.stacked
+                                    spacing: Style.spacingSmallPlus
+                                    OptionLabel { text: platformCombo.Accessible.name }
+                                    OptionMenu {
+                                        id: platformCombo
+                                        minimumPopupWidth: Style.scaled(286)
+                                        model: root.platformModel.map(p => p === "generic" ? qsTr("Generic hardware") : p)
+                                        Accessible.name: qsTr("Device model")
+                                        onCurrentIndexChanged: root._scheduleSync()
+                                    }
+                                }
+
+                                RowLayout {
+                                    id: assetPreview
+                                    Layout.fillWidth: true
+                                    // Measure independently of the spacer, whose visibility depends on the result.
+                                    readonly property real fileWidth: fileIcon.implicitWidth + fileNameLabel.implicitWidth + 2 * spacing
+                                    Layout.columnSpan: options.shareLine ? 1 : options.columns
+                                    Layout.minimumHeight: Style.scaled(20)
+                                    spacing: Style.spacingTiny
+                                    visible: hasAsset
+                                    readonly property bool hasAsset: !releaseFetcher.loading
+                                             && versionCombo.currentIndex >= 0
+                                             && root.selectedArch.length > 0
+                                             && hvCombo.currentIndex >= 0
+                                             && platformCombo.currentIndex >= 0
+                                             && root.platformModel.length > 0
+
+                                    readonly property string v: visible ? (releaseFetcher.versions[versionCombo.currentIndex] || "") : ""
+                                    readonly property string a: root.selectedArch
+                                    readonly property string h: visible ? (root.hvModel[hvCombo.currentIndex] || "") : ""
+                                    readonly property var choice: visible ? root._choice() : null
+                                    readonly property string p: choice ? choice.platform : ""
+
+                                    Item { Layout.fillWidth: true; visible: options.shareLine }
+                                    ImIcon { id: fileIcon; name: "file"; color: Style.muted; size: Style.scaled(15) }
+                                    Text {
+                                        id: fileNameLabel
+                                        Layout.fillWidth: !options.shareLine
+                                        text: {
+                                            if (!assetPreview.visible) return ""
+                                            var fileName = releaseFetcher.assetFileName(assetPreview.v, assetPreview.a, assetPreview.h, assetPreview.p)
+                                            if (fileName.length === 0) {
+                                                var ext = releaseFetcher.isIsoAsset(assetPreview.v, assetPreview.a, assetPreview.h, assetPreview.p)
+                                                          ? "installer.iso" : "installer.raw"
+                                                fileName = assetPreview.a + "." + assetPreview.h + "." + assetPreview.p + "." + ext
+                                            }
+                                            return fileName
+                                        }
+                                        font.family: Style.fontFamilyMono
+                                        font.pixelSize: Style.scaled(12)
+                                        color: Style.muted
+                                        wrapMode: Text.WrapAnywhere
+                                        Accessible.name: qsTr("Will download: %1").arg(text)
+                                    }
+                                }
                             }
-                            font.family: Style.fontFamilyMono
-                            font.pixelSize: Style.scaled(13)
-                            color: Style.muted
-                            elide: Text.ElideMiddle
-                            Accessible.name: qsTr("Will download: %1").arg(text)
                         }
                     }
                     WizardDescriptionText {

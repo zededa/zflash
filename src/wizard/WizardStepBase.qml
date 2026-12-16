@@ -85,12 +85,17 @@ FocusScope {
         anchors.fill: parent
         anchors.leftMargin: root.pageMargin
         anchors.rightMargin: root.pageMargin
-        anchors.topMargin: Math.max(root.pageMargin, root.SafeArea.margins.top)
+        // Leave more room above the heading on tall windows. Its position
+        // stays independent of the form below it.
+        readonly property int headingInset: heading.visible
+            ? Math.min(Style.scaled(32), Math.max(0, (root.height - Style.scaled(644)) / 4)) : 0
+        anchors.topMargin: Math.max(root.pageMargin + headingInset, root.SafeArea.margins.top)
         anchors.bottomMargin: compact ? Style.spacingSmallPlus : Style.scaled(19)
         spacing: root.compact ? Style.spacingSmallPlus : Style.scaled(19)
         
         // Keep any step-specific actions beside the title and the subtitle below.
         ColumnLayout {
+            id: heading
             Layout.fillWidth: true
             spacing: Style.spacingSmall
             visible: (root.title && root.title.length > 0) || (root.subtitle && root.subtitle.length > 0)

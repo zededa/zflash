@@ -9,17 +9,19 @@ import QtQuick.Templates as T
 import "../../qmlcomponents"
 import RpiImager
 
-ColumnLayout {
+GridLayout {
     id: picker
 
     required property var architectures
     required property string selection
     required property var imageWriter
-    property bool compact: false
+    property bool inlineHeading: false
     signal selected(string architecture)
 
     visible: architectures.length > 1
-    spacing: Style.spacingXSmall
+    columns: inlineHeading ? 2 : 1
+    rowSpacing: Style.spacingSmall
+    columnSpacing: Style.spacingSmallPlus
     Accessible.role: Accessible.Grouping
     Accessible.name: heading.text
 
@@ -28,14 +30,16 @@ ColumnLayout {
         return [help, choices.itemAt(architectures.indexOf(selection))]
     }
 
-    RowLayout {
+    GridLayout {
+        columns: picker.inlineHeading ? 1 : 2
         Layout.fillWidth: true
+        rowSpacing: 0
         Text {
             id: heading
             Layout.fillWidth: true
             text: qsTr("Target processor")
             font.family: Style.fontFamily
-            font.pixelSize: Style.scaled(17)
+            font.pixelSize: Style.scaled(14)
             font.weight: Style.fontWeightSemiBold
             color: Style.text
             Accessible.role: Accessible.Heading
@@ -54,119 +58,102 @@ ColumnLayout {
             contentItem: Text {
                 text: help.text
                 font.family: Style.fontFamily
-                font.pixelSize: Style.scaled(13)
+                font.pixelSize: Style.scaled(12)
                 font.weight: Style.fontWeightMedium
                 font.underline: help.hovered || help.visualFocus
                 verticalAlignment: Text.AlignVCenter
-                color: Style.accentText
+                color: help.hovered || help.visualFocus ? Style.text : Style.muted
             }
         }
     }
 
-    WizardDescriptionText {
-        text: qsTr("Choose the processor in the device that will run EVE-OS.")
-        font.pointSize: 13 * Style.fontScale
-    }
+    Rectangle {
+        id: track
+        Layout.fillWidth: !picker.inlineHeading
+        Layout.preferredWidth: picker.inlineHeading ? picker.width * 0.56 : 1
+        readonly property int inset: Style.scaled(3)
+        implicitHeight: segments.implicitHeight + 2 * inset
+        radius: Style.controlBorderRadius
+        color: Style.dark ? Style.tint(Style.surface, "black", 0.22) : Style.tint(Style.surface2, Style.border, 0.25)
+        border.color: Style.tint(color, "black", 0.08)
 
-    GridLayout {
-        id: cards
-        Layout.fillWidth: true
-        Layout.topMargin: picker.compact ? Style.spacingXXSmall : Style.spacingTiny
-        columns: width < Style.scaled(450) ? 1 : 2
-        columnSpacing: Style.scaled(16)
-        rowSpacing: Style.spacingTiny
+        GridLayout {
+            id: segments
+            anchors.fill: parent
+            anchors.margins: track.inset
+            columns: Math.max(1, Math.floor(width / Style.scaled(105)))
+            columnSpacing: track.inset
+            rowSpacing: track.inset
 
-        Repeater {
-            id: choices
-            model: picker.architectures
-            delegate: T.AbstractButton {
-                id: card
-                required property string modelData
-                required property int index
-                readonly property bool current: picker.selection === modelData
-                readonly property string examples: modelData === "amd64" ? qsTr("PCs, servers and industrial gateways")
-                                                 : modelData === "arm64" ? qsTr("NVIDIA Jetson, OnLogic FR201 and ARM boards") : ""
-                readonly property string aliases: modelData === "amd64" ? "amd64 · x86-64"
-                                                : modelData === "arm64" ? "arm64 · AArch64" : ""
-                text: modelData === "amd64" ? qsTr("Intel / AMD") : modelData === "arm64" ? qsTr("ARM") : modelData
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.preferredWidth: 1
-                horizontalPadding: picker.compact ? Style.spacingSmallPlus : Style.scaled(18)
-                verticalPadding: picker.compact ? Style.spacingSmall : Style.scaled(16)
-                implicitHeight: Math.max(Style.scaled(picker.compact ? 88 : 103),
-                                         implicitContentHeight + topPadding + bottomPadding)
-                hoverEnabled: true
-                activeFocusOnTab: current
-                Accessible.role: Accessible.RadioButton
-                Accessible.name: text
-                Accessible.description: examples + " " + aliases
-                Accessible.checkable: true
-                Accessible.checked: current
-                Accessible.onPressAction: clicked()
-                onClicked: picker.selected(modelData)
-                Keys.onReturnPressed: clicked()
-                Keys.onEnterPressed: clicked()
-                Keys.onLeftPressed: move(-1)
-                Keys.onRightPressed: move(1)
-                Keys.onUpPressed: move(-1)
-                Keys.onDownPressed: move(1)
+            Repeater {
+                id: choices
+                model: picker.architectures
+                delegate: T.AbstractButton {
+                    id: option
+                    required property string modelData
+                    required property int index
+                    readonly property bool current: picker.selection === modelData
+                    readonly property string examples: modelData === "amd64" ? qsTr("PCs, servers and industrial\u00a0gateways")
+                                                     : modelData === "arm64" ? qsTr("NVIDIA\u00a0Jetson, OnLogic\u00a0FR201, ARM\u00a0boards") : ""
+                    readonly property string aliases: modelData === "amd64" ? "amd64 · x86-64"
+                                                    : modelData === "arm64" ? "arm64 · AArch64" : ""
+                    text: modelData === "amd64" ? qsTr("Intel / AMD") : modelData === "arm64" ? qsTr("ARM") : modelData
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: modelData === "amd64" ? 112 : 100
+                    implicitHeight: Style.scaled(34)
+                    hoverEnabled: true
+                    activeFocusOnTab: current
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.name: text
+                    Accessible.description: examples + " " + aliases
+                    Accessible.checkable: true
+                    Accessible.checked: current
+                    Accessible.onPressAction: clicked()
+                    onClicked: {
+                        // Move focus before the previous choice drops out of the tab order.
+                        if (!activeFocus)
+                            forceActiveFocus(Qt.MouseFocusReason)
+                        picker.selected(modelData)
+                    }
+                    Keys.onReturnPressed: clicked()
+                    Keys.onEnterPressed: clicked()
+                    Keys.onLeftPressed: move(-1)
+                    Keys.onRightPressed: move(1)
+                    Keys.onUpPressed: move(-1)
+                    Keys.onDownPressed: move(1)
 
-                function move(offset) {
-                    const next = choices.itemAt((index + offset + choices.count) % choices.count)
-                    next.forceActiveFocus(Qt.TabFocusReason)
-                    picker.selected(next.modelData)
-                }
+                    function move(offset) {
+                        const next = (index + offset + choices.count) % choices.count
+                        choices.itemAt(next).forceActiveFocus(Qt.TabFocusReason)
+                        picker.selected(picker.architectures[next])
+                    }
 
-                background: Rectangle {
-                    radius: 12
-                    color: card.current ? Style.accentSoft : card.hovered ? Style.surface2 : Style.surface
-                    border.color: card.current || card.visualFocus ? Style.accent : Style.inputBorder
-                    border.width: card.visualFocus ? 3 : card.current ? 1.5 : 1
-                }
-                contentItem: ColumnLayout {
-                    spacing: Style.scaled(picker.compact ? 4 : 7)
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Text {
-                            Layout.fillWidth: true
-                            text: card.text
-                            font.family: Style.fontFamily
-                            font.pixelSize: Style.scaled(18)
-                            font.weight: Style.fontWeightSemiBold
-                            color: Style.text
-                            wrapMode: Text.Wrap
-                        }
-                        Rectangle {
-                            visible: card.current
-                            implicitWidth: Style.scaled(19)
-                            implicitHeight: implicitWidth
-                            radius: width / 2
-                            color: Style.accent
+                    background: Rectangle {
+                        radius: Style.scaled(7)
+                        color: option.current ? (Style.dark ? Style.tint(Style.surface, Style.text, 0.18) : Style.surface)
+                             : option.hovered ? Style.tint(track.color, Style.text, 0.07) : "transparent"
+                        border.width: option.visualFocus ? Style.focusOutlineWidth : option.current ? 1 : 0
+                        border.color: option.visualFocus ? Style.focusOutlineColor : Style.tint(color, Style.text, 0.06)
+                    }
+                    contentItem: Item {
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: Style.scaled(6)
                             ImIcon {
-                                anchors.centerIn: parent
+                                visible: option.current
+                                anchors.verticalCenter: parent.verticalCenter
                                 name: "check"
                                 size: Style.scaled(14)
-                                color: Style.accentContrast
+                                strokeWidth: 2.4
+                            }
+                            Text {
+                                text: option.text
+                                font.family: Style.fontFamily
+                                font.pixelSize: Style.scaled(14)
+                                font.weight: option.current ? Style.fontWeightSemiBold : Style.fontWeightMedium
+                                color: option.current || option.hovered ? Style.text : Style.muted
                             }
                         }
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        text: card.examples
-                        visible: text.length > 0
-                        font.family: Style.fontFamily
-                        font.pixelSize: Style.scaled(13)
-                        color: Style.tint(Style.muted, Style.text, 0.36)
-                        wrapMode: Text.WordWrap
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        text: card.aliases
-                        visible: text.length > 0
-                        font.family: Style.fontFamilyMono
-                        font.pixelSize: Style.scaled(12)
-                        color: card.current ? Style.accentText : Style.muted
                     }
                 }
             }
@@ -177,7 +164,6 @@ ColumnLayout {
         id: processorHelp
         imageWriter: picker.imageWriter
         parent: Overlay.overlay
-        anchors.centerIn: parent
         title: qsTr("Which processor should I choose?")
         header: null
         focus: true
