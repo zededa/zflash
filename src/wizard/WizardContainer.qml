@@ -128,6 +128,7 @@ Item {
             root.eveDownloadSize = raw.size
             root.eveIsCompressedImage = raw.compressed
             root.eveImageSize = raw.imageSize
+            root.eveImageSha256 = raw.sha256
             root.eveIsIsoImage = false
             root.selectedOsName = raw.osName
         }
@@ -135,7 +136,7 @@ Item {
             return
         root.eveRawSelection = {
             url: root.eveDownloadUrl, size: root.eveDownloadSize, compressed: root.eveIsCompressedImage,
-            imageSize: root.eveImageSize, osName: root.selectedOsName
+            imageSize: root.eveImageSize, sha256: root.eveImageSha256, osName: root.selectedOsName
         }
         var url = kind === "iso" ? root.eveIsoUrl : root.eveNetTarUrl
         var size = kind === "iso" ? root.eveIsoSize : root.eveNetTarSize
@@ -143,6 +144,7 @@ Item {
         root.eveDownloadSize = size
         root.eveIsCompressedImage = false
         root.eveImageSize = size
+        root.eveImageSha256 = ""   // the release list has checksums for the raw image only
         // Neither takes the installer options: the Configuration step goes by this
         root.eveIsIsoImage = true
         root.selectedOsName = (kind === "iso" ? qsTr("%1 (installer ISO)") : qsTr("%1 (network boot archive)")).arg(root.selectedOsName)
@@ -176,6 +178,7 @@ Item {
     property double eveDownloadSize: 0        // download size in bytes (compressed size if eveIsCompressedImage; double avoids int32 overflow)
     property bool   eveIsCompressedImage: false // true = .raw.zst / legacy .img: eveDownloadSize is not the size written to the drive
     property double eveImageSize: 0           // size of the image as written to the drive, in bytes; 0 = not known
+    property string eveImageSha256: ""        // SHA-256 of that image from the release list; "" = not checked
     property bool   eveIsIsoImage: false      // true = installer ISO or network boot archive: no installer options, no FR201
 
     // ── EVE device configuration ──────────────────────────────────────────

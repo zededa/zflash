@@ -2,8 +2,10 @@
  * SPDX-License-Identifier: Apache-2.0
  * Copyright (C) 2025 ZEDEDA, Inc.
  *
- * EveReleaseFetcher — fetches EVE OS releases from the GitHub Releases API
- * and exposes version/arch/hypervisor/platform combinations to QML.
+ * EveReleaseFetcher — loads the list of EVE-OS releases from the EVE-OS
+ * release list (eve-os.json, see OSLIST_URL in config.h and
+ * eve-releases/README.md) and exposes version/arch/hypervisor/platform
+ * combinations to QML.
  *
  * Usage from QML:
  *   EveReleaseFetcher {
@@ -42,6 +44,8 @@ class EveReleaseFetcher : public QObject
         QString platform;
         QString downloadUrl;
         qint64  size = 0;       // size of the asset as downloaded (compressed size if isCompressed)
+        qint64  imageSize = 0;  // size of the image written to the drive (extract_size); 0 = not known
+        QByteArray sha256;      // SHA-256 of that image (extract_sha256), lowercase hex; empty = not known
         bool    isIso = false;  // true = .installer.iso, false = .installer.raw
         // true = the download is a compressed stream (.installer.raw.zst, or the
         // legacy gzip'd .installer.img), so `size` is NOT the size of the disk
@@ -51,7 +55,7 @@ class EveReleaseFetcher : public QObject
 
     struct ReleaseInfo {
         QString          version;       // tag name, e.g. "17.0.1-lts"
-        QDateTime        publishedAt;   // from GitHub published_at field
+        QDateTime        publishedAt;   // from the release_date field
         bool             isLts = false; // true if the tag has the form X.Y.Z-lts
         // Parsed from an LTS tag (X.Y.Z-lts); -1 for other releases. X.Y is the
         // "LTS line"; the highest Z within a line is its newest patch release.
@@ -113,7 +117,7 @@ public:
 
     // ── Invokable queries ─────────────────────────────────────────────────
 
-    /** Trigger an async fetch from the GitHub Releases API. */
+    /** Trigger an async fetch of the EVE-OS release list. */
     Q_INVOKABLE void fetchReleases();
 
     /** Returns true if the given version string is an LTS release. */
@@ -174,6 +178,16 @@ public:
                                 const QString &platform) const;
 
     /**
+     * SHA-256 (lowercase hex) of the image this combination writes to the
+     * drive, as given by the release list; empty if not known. The writer
+     * checks the written image against it.
+     */
+    Q_INVOKABLE QString imageSha256(const QString &version,
+                                    const QString &arch,
+                                    const QString &hypervisor,
+                                    const QString &platform) const;
+
+    /**
      * Returns true if the asset for this combination is downloaded compressed
      * (.installer.raw.zst or legacy .installer.img). For such assets
      * downloadSize() is the compressed size, and the size of the extracted
@@ -192,9 +206,9 @@ public:
 
     /**
      * Look up how large a zstd-compressed image (.zst) is once decompressed,
-     * i.e. how much space it needs on the drive. The release metadata only
-     * gives the compressed download size; the real size is stored in the
-     * first bytes of the file, so only those are fetched.
+     * i.e. how much space it needs on the drive. The release list normally
+     * gives it (extract_size), and then this does nothing. Otherwise the size
+     * is read from the first bytes of the file, so only those are fetched.
      *
      * Asynchronous: imageSizeKnown() is emitted when the size has been read.
      * Nothing is emitted if it cannot be determined (the size then stays
@@ -232,8 +246,7 @@ private slots:
 private:
     void finishProbe(const QUrl &url, qint64 size);
 
-    void fetchPage(int page);
-    int  parseReleases(const QByteArray &json);  // returns raw JSON entry count
+    bool parseReleases(const QByteArray &json);
     void setLoading(bool v);
     void setFetchFailed(bool v);
     void setStatusMessage(const QString &msg);
@@ -258,8 +271,6 @@ private:
     bool    _fetchFailed = false;
     bool    _showNonLts  = false;
     QString _statusMessage;
-    int     _currentPage = 0;
-    static constexpr int MAX_PAGES = 3;  // 3 × 100 = up to 300 releases
 };
 
 #endif // EVERELEASEFETCHER_H

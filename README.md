@@ -2,7 +2,7 @@
 
 A graphical tool for writing [LF Edge EVE-OS](https://github.com/lf-edge/eve) installer images to USB drives. Built on top of [Raspberry Pi Imager](https://github.com/raspberrypi/rpi-imager).
 
-ZFlash downloads EVE-OS releases directly from GitHub, lets you configure device settings (controller, network, WiFi, proxy and more), writes the image to a USB drive, and verifies the result — all in one guided workflow.
+ZFlash downloads EVE-OS images from the [maintained release list](eve-releases/README.md), lets you configure device settings (controller, network, WiFi, proxy and more), writes the image to a USB drive, and verifies the result — all in one guided workflow.
 
 ![ZFlash: selecting an EVE-OS release](doc/screenshots/version.png)
 
@@ -10,18 +10,18 @@ ZFlash downloads EVE-OS releases directly from GitHub, lets you configure device
 
 ## Features
 
-- **Live release browser** — paginates all EVE-OS releases from [lf-edge/eve GitHub releases](https://github.com/lf-edge/eve/releases), showing the newest patch release of each LTS line, newest line first (17.0.x, 16.0.x, 14.5.x, …)
+- **Live release browser** — loads [eve-os.json](https://raw.githubusercontent.com/zededa/zflash/refs/heads/zflash/eve-releases/eve-os.json) from the `zflash` branch at startup, showing the newest patch release of each LTS line, newest line first (17.0.x, 16.0.x, 14.5.x, …)
 - **LTS filter** — shows only releases tagged `X.Y.Z-lts`, and of each LTS line (`X.Y`) only the newest patch; if that newest patch was published without images for an architecture (e.g. arm64) that an older patch of the same line still has, the older patch is listed too; use the _Use local image file_ tab for non-LTS builds
 - **Target processor** — choose **Intel / AMD** (`amd64`) or **ARM** (`arm64`) for the device that will run EVE-OS. Select **Not sure?** for help matching the processor specifications. ZFlash automatically selects and hides any field with only one available option.
 - **OnLogic FR201** — with ARM and KVM selected, **Device model** offers _OnLogic FR201_ and _OnLogic FR201 without eMMC_ for compatible releases. Both use the generic image with the FR201 boot configuration applied after writing.
 - **Multi-format support** — handles `.installer.raw`, `.installer.raw.zst` (zstd-compressed), `.installer.img` (gzip-compressed, used by older EVE ≤12.x releases), and `.installer.iso`; compressed formats are decompressed on the fly while writing; when a release offers both `.installer.raw` and `.installer.raw.zst`, the smaller `.raw.zst` download is used
-- **Drive size check** — a compressed image unpacks to much more than its download size (the EVE-OS 17.0 installer images are ~400 MB to download but 8 GiB on the drive, so they need a 16 GB USB stick). The real size is read from the first bytes of the file when you pick a release; drives that are too small are marked in the storage list and cannot be selected
+- **Drive size check** — a compressed image unpacks to much more than its download size (the EVE-OS 17.0 installer images are ~400 MB to download but 8 GiB on the drive, so they need a 16 GB USB stick). ZFlash uses the extracted size in the catalog or reads the image header when that size is missing. Drives that are too small are marked in the storage list and cannot be selected
 - **Device configuration** — optionally pre-configure the device before writing, in a **Simple** or an **Advanced** view (an installer ISO takes everything except the installation options):
   - _Simple_: controller (three ZEDEDA clusters or _Custom controller_), WiFi, _My network uses a proxy_, and _My network inspects encrypted traffic_ with the inspection CA certificate (for a proxy or a firewall that opens HTTPS traffic)
   - _Advanced_ adds: controller root certificate and onboarding certificate/key, network interfaces (DHCP or static, NTP servers, VLANs, management or not), a proxy found by automatic discovery (WPAD) or a PAC script, the do-not-proxy list, several inspection CA certificates, install / `/persist` / wipe disks, soft serial number, console, auto-reboot, an SSH key for the debug console, and a bootstrap config exported by the controller
-- **Save as a file** — instead of writing to a drive, save the image with your configuration: as a raw image (`.raw`, or compressed `.raw.zst`) to write later, or as the release's installer ISO or network boot archive (`installer-net.tar`) for network (PXE) installation
-- **Local image support** — bypass the GitHub release browser and write an image file you already have instead: `.raw`, `.img`, `.raw.zst` or `.iso`, including one saved earlier with this app
-- **Write + verify** — streams the download directly to the USB device and verifies the written data afterwards; the Write page shows the percentage, the amount written and the current stage
+- **Save as a file** — instead of writing to a drive, save the image with your configuration: as a raw image (`.raw`, or compressed `.raw.zst`) to write later, or, when listed in the catalog, as an installer ISO or network boot archive (`installer-net.tar`) for network (PXE) installation
+- **Local image support** — bypass the release browser and write an image file you already have instead: `.raw`, `.img`, `.raw.zst` or `.iso`, including one saved earlier with this app
+- **Write + verify** — streams the download to the USB device, checks the uncompressed image against the catalog’s SHA-256 when supplied, and verifies the written data. The Write page shows the percentage, the amount written and the current stage
 - **Write again** — after a finished, cancelled or failed write you can write the same image to another drive, or go back and change the selection, without restarting the app
 - **5-step wizard** — Version → Storage → Configuration → Write → Done
 - **Settings** — Select the gear at the bottom left to change appearance, sound, automatic ejection and confirmation warnings. Select **Save** to keep your changes or **Cancel** to discard them.
@@ -72,7 +72,7 @@ These screenshots use sample release and storage data.
 
 ## Usage
 
-1. **Version** — Select an EVE-OS version from the dropdown (loaded live from GitHub, newest first). Only LTS releases are shown (tags ending in `-lts`, e.g. `17.0.1-lts`), one entry per LTS line. Choose the **Target processor**, **Hypervisor** and **Device model** when multiple choices are available. **Generic hardware** selects the generic image. ZFlash shows the resulting filename and required drive size. For [OnLogic FR201](#onlogic-fr201-platform-list-arm64kvm), choose **ARM** and **KVM**, then select the model that matches your hardware. Going back to this page later keeps what you chose. Or switch to the _Use local image file_ tab to pick a `.raw`, `.img`, `.raw.zst` or `.iso` file you already have (useful for non-LTS builds, and for an image you saved earlier).
+1. **Version** — Select an EVE-OS version from the dropdown (from the maintained catalog, newest first). Only LTS releases are shown (tags ending in `-lts`, e.g. `17.0.1-lts`), one entry per LTS line. Choose the **Target processor**, **Hypervisor** and **Device model** when multiple choices are available. **Generic hardware** selects the generic image. ZFlash shows the resulting filename and required drive size. For [OnLogic FR201](#onlogic-fr201-platform-list-arm64kvm), choose **ARM** and **KVM**, then select the model that matches your hardware. Going back to this page later keeps what you chose. Or switch to the _Use local image file_ tab to pick a `.raw`, `.img`, `.raw.zst` or `.iso` file you already have (useful for non-LTS builds, and for an image you saved earlier).
 
 2. **Storage** — Select the target USB drive. Drives that are too small for the image, or read-only, are marked and cannot be selected. System drives are hidden unless you turn off _Exclude system drives_. Double-check the device name and size before continuing: everything on the drive will be erased.
 
@@ -149,9 +149,9 @@ EVE-OS publishes installer images for:
 | arm64 | kvm | generic, nvidia-jp5, nvidia-jp6, nvidia-jp7 (plus OnLogic FR201, which uses the generic image) |
 | arm64 | k | generic, nvidia-jp5, nvidia-jp6, nvidia-jp7 |
 
-> **Note:** The raw image is what gets written to a drive; the release's installer ISO and network boot archive are offered on the Storage step for saving. An ISO has no CONFIG partition: it carries the same file system as a file, `config.img`, and ZFlash writes the configuration there. The network boot archive holds that same ISO, and its `config.img` is reached the same way. The installation options (disks, soft serial, console, reboot) and the OnLogic FR201 setup need the raw image.
+> **Note:** ZFlash writes the raw image to a drive. You can also save an installer ISO or network boot archive if the catalog lists it for the selected image. An ISO has no CONFIG partition: it carries the same file system as a file, `config.img`, and ZFlash writes the configuration there. The network boot archive holds that same ISO, and its `config.img` is reached the same way. The installation options (disks, soft serial, console, reboot) and the OnLogic FR201 setup need the raw image.
 
-> **Note:** If a release is missing from the version list, it may be incorrectly marked as `prerelease=true` on GitHub. Ask the EVE team to correct the release — no code change is needed in ZFlash.
+> **Note:** If a release is missing, check the [live catalog](https://raw.githubusercontent.com/zededa/zflash/refs/heads/zflash/eve-releases/eve-os.json). Maintainers can update the list on the `zflash` branch without rebuilding ZFlash.
 
 ---
 
@@ -210,7 +210,7 @@ Choosing _OnLogic FR201_ under **Device model** downloads the generic arm64 imag
 
 ```
 src/
-├── evereleasefetcher.{h,cpp}     # GitHub Releases API client
+├── evereleasefetcher.{h,cpp}     # EVE-OS release catalog loader
 ├── eveconfigurator.{h,cpp}       # Writes the configuration: CONFIG partition, or config.img in an ISO / net tar
 ├── devicewrapperfatpartition.*   # FAT12/16/32 partition read/write
 ├── imagewriter.{h,cpp}           # Core download + write engine

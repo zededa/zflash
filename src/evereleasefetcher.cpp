@@ -4,6 +4,7 @@
  */
 
 #include "evereleasefetcher.h"
+#include "config.h"
 #include "curlfetcher.h"
 
 #include <QDebug>
@@ -17,11 +18,6 @@
 #include <QUrl>
 #include <algorithm>
 #include <limits>
-
-// GitHub API: 100 releases per page (maximum). EVE has 260+ releases so we
-// paginate to ensure all major-version LTS releases are visible.
-static const char *RELEASES_URL_TEMPLATE =
-    "https://api.github.com/repos/lf-edge/eve/releases?per_page=100&page=%1";
 
 // ── Constructor ───────────────────────────────────────────────────────────────
 
@@ -75,49 +71,30 @@ void EveReleaseFetcher::fetchReleases()
     setLoading(true);
     setFetchFailed(false);
     setStatusMessage(tr("Loading releases…"));
-    _releases.clear();
-    fetchPage(1);
-}
 
-void EveReleaseFetcher::fetchPage(int page)
-{
-    _currentPage = page;
-    QString url = QString::fromLatin1(RELEASES_URL_TEMPLATE).arg(page);
     auto *fetcher = new CurlFetcher(this);
     connect(fetcher, &CurlFetcher::finished, this, &EveReleaseFetcher::onFetchFinished);
     connect(fetcher, &CurlFetcher::error,    this, &EveReleaseFetcher::onFetchError);
-    fetcher->fetch(QUrl(url));
+    fetcher->fetch(QUrl(QStringLiteral(OSLIST_URL)));
 }
 
 void EveReleaseFetcher::onFetchFinished(const QByteArray &data,
                                         const QUrl & /*url*/,
                                         const QUrl & /*effectiveUrl*/)
 {
-    int countBefore = _releases.size();
-    int pageEntries = parseReleases(data);  // raw JSON entries on this page
-    Q_UNUSED(countBefore)
+    setLoading(false);
 
-    // Continue if the page was non-empty AND we haven't reached the limit.
-    // Use raw entry count (not filtered asset count) so a page full of
-    // non-.raw releases (e.g. older .img-only releases) doesn't stop pagination.
-    if (pageEntries > 0 && _currentPage < MAX_PAGES) {
-        setStatusMessage(tr("Loading releases… (page %1)").arg(_currentPage + 1));
-        fetchPage(_currentPage + 1);
+    if (!parseReleases(data)) {
+        setFetchFailed(true);
+        setStatusMessage(tr("No EVE OS releases found"));
+        emit fetchFailed(tr("The EVE-OS release list could not be read"));
         return;
     }
-
-    // All pages fetched — sort everything newest-first and notify
-    std::sort(_releases.begin(), _releases.end(),
-              [](const ReleaseInfo &a, const ReleaseInfo &b) {
-                  return a.publishedAt > b.publishedAt;
-              });
-
-    setLoading(false);
 
     if (_releases.isEmpty()) {
         setFetchFailed(true);
         setStatusMessage(tr("No EVE OS releases found"));
-        emit fetchFailed(tr("No installer assets found in the EVE OS GitHub releases"));
+        emit fetchFailed(tr("The EVE-OS release list has no installer images"));
     } else {
         setFetchFailed(false);
         setStatusMessage(tr("Ready — %1 releases available").arg(_releases.size()));
@@ -239,173 +216,200 @@ void EveReleaseFetcher::finishProbe(const QUrl &url, qint64 size)
 
 // ── JSON parsing ──────────────────────────────────────────────────────────────
 
-int EveReleaseFetcher::parseReleases(const QByteArray &json)
+namespace {
+
+// One image entry ("url" present) of the release list, with the release it
+// belongs to.
+struct ListImage {
+    QString     version;
+    QJsonObject entry;
+};
+
+// The release (tag) an image belongs to. Release images are published on
+// GitHub as .../releases/download/<tag>/<file>, so the tag comes from the URL.
+// Otherwise fall back to the name of the top-level entry ("EVE-OS <version>").
+QString releaseVersion(const QString &url, const QString &topLevelName)
 {
+    const QStringList segs = QUrl(url).path().split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    const qsizetype dl = segs.lastIndexOf(QStringLiteral("download"));
+    if (dl >= 0 && dl + 2 < segs.size())
+        return segs[dl + 1];
+
+    QString name = topLevelName.trimmed();
+    static const QRegularExpression prefixRe(QStringLiteral("^EVE(-OS)?\\s+"),
+                                             QRegularExpression::CaseInsensitiveOption);
+    name.remove(prefixRe);
+    return name.section(QLatin1Char(' '), 0, 0);
+}
+
+// Collect the image entries below `list`. Entries with "subitems" are groups
+// (a release, or a platform family such as NVIDIA Jetson) and are walked.
+void collectImages(const QJsonArray &list, const QString &topLevelName, QList<ListImage> &out)
+{
+    for (const QJsonValue &v : list) {
+        const QJsonObject o = v.toObject();
+        const QString name = topLevelName.isEmpty() ? o[QLatin1String("name")].toString() : topLevelName;
+        if (o.contains(QLatin1String("subitems"))) {
+            collectImages(o[QLatin1String("subitems")].toArray(), name, out);
+            continue;
+        }
+        const QString url = o[QLatin1String("url")].toString();
+        if (url.isEmpty())
+            continue;
+        const QString version = releaseVersion(url, name);
+        if (version.isEmpty()) {
+            qWarning() << "EveReleaseFetcher: no release version for" << url;
+            continue;
+        }
+        out.append({version, o});
+    }
+}
+
+// Split "{arch}.{hv}.{platform}.installer..." into its parts. Older EVE
+// releases (≤12.x) name the image just "{arch}.installer.img".
+bool parseAssetName(const QString &fileName, QString &arch, QString &hypervisor, QString &platform)
+{
+    const qsizetype pos = fileName.indexOf(QLatin1String(".installer"));
+    if (pos <= 0)
+        return false;
+    const QStringList parts = fileName.left(pos).split(QLatin1Char('.'));
+    arch       = parts[0];
+    hypervisor = parts.size() >= 2 ? parts[1] : QStringLiteral("kvm");
+    platform   = parts.size() >= 3 ? parts.mid(2).join(QLatin1Char('.')) : QStringLiteral("generic");
+    return !arch.isEmpty();
+}
+
+qint64 jsonSize(const QJsonObject &o, const char *key)
+{
+    return o[QLatin1String(key)].toVariant().toLongLong();
+}
+
+} // namespace
+
+bool EveReleaseFetcher::parseReleases(const QByteArray &json)
+{
+    _releases.clear();
+
     QJsonParseError err;
-    QJsonDocument doc = QJsonDocument::fromJson(json, &err);
+    const QJsonDocument doc = QJsonDocument::fromJson(json, &err);
     if (err.error != QJsonParseError::NoError) {
         qWarning() << "EveReleaseFetcher: JSON parse error:" << err.errorString();
-        return 0;
+        return false;
+    }
+    if (!doc.isObject() || !doc.object()[QLatin1String("os_list")].isArray()) {
+        qWarning() << "EveReleaseFetcher: expected an object with an \"os_list\" array";
+        return false;
     }
 
-    if (!doc.isArray()) {
-        qWarning() << "EveReleaseFetcher: expected JSON array";
-        return 0;
-    }
+    QList<ListImage> images;
+    collectImages(doc.object()[QLatin1String("os_list")].toArray(), QString(), images);
 
-    const QJsonArray releases = doc.array();
-    int entryCount = releases.size();
-    for (const QJsonValue &rv : releases) {
-        QJsonObject ro = rv.toObject();
+    static const QRegularExpression ltsTagRe(
+        QStringLiteral("^v?(\\d+)\\.(\\d+)\\.(\\d+)-lts$"),
+        QRegularExpression::CaseInsensitiveOption);
 
-        // Skip drafts and pre-releases (RCs, betas).
-        // Note: if the EVE team marks a stable LTS release as prerelease=true by
-        // mistake, it will be hidden here. Ask them to fix the release on GitHub.
-        if (ro["draft"].toBool() || ro["prerelease"].toBool())
+    for (const ListImage &img : std::as_const(images)) {
+        const QJsonObject &o = img.entry;
+        const QString url = o[QLatin1String("url")].toString();
+        const QString fileName = QUrl(url).fileName();
+
+        AssetInfo asset;
+        if (!parseAssetName(fileName, asset.arch, asset.hypervisor, asset.platform)) {
+            qWarning() << "EveReleaseFetcher: unexpected image name" << fileName;
             continue;
+        }
+        const QString lower = fileName.toLower();
+        asset.downloadUrl = url;
+        asset.size        = jsonSize(o, "image_download_size");
+        asset.imageSize   = jsonSize(o, "extract_size");
+        asset.sha256      = o[QLatin1String("extract_sha256")].toString().trimmed().toLower().toLatin1();
+        asset.isIso       = lower.endsWith(QLatin1String(".iso"));
+        // .zst/.gz/.xz are compressed streams, and so is the legacy gzip'd
+        // .installer.img: the download size is not the size on the drive.
+        asset.isCompressed = lower.endsWith(QLatin1String(".zst")) || lower.endsWith(QLatin1String(".gz"))
+                          || lower.endsWith(QLatin1String(".xz"))  || lower.endsWith(QLatin1String(".installer.img"));
+        if (!asset.isCompressed && asset.imageSize <= 0)
+            asset.imageSize = asset.size;
+        if (asset.isIso)
+            asset.sha256.clear();   // an ISO gets the configuration written into it
 
-        QString tagName = ro["tag_name"].toString().trimmed();
-        if (tagName.isEmpty())
-            continue;
-
-        // Detect LTS: EVE tags its LTS releases "X.Y.Z-lts". That suffix is the
-        // only reliable signal — the minor version's parity is not (14.5.5-lts
-        // is an LTS release with an odd minor), so no guessing from the number.
-        static const QRegularExpression ltsTagRe(
-            QStringLiteral("^v?(\\d+)\\.(\\d+)\\.(\\d+)-lts$"),
-            QRegularExpression::CaseInsensitiveOption);
-        const QRegularExpressionMatch ltsMatch = ltsTagRe.match(tagName);
-        const bool isLts = ltsMatch.hasMatch();
-
-        // Parse publication date for chronological sorting
-        QDateTime publishedAt = QDateTime::fromString(
-            ro["published_at"].toString(), Qt::ISODate);
-
-        // Collect installer assets (.raw preferred, .iso as fallback)
-        QList<AssetInfo> assets;
-        QList<AssetInfo> isoAssets;
-        QList<AssetInfo> netTarAssets;
-        const QJsonArray assetArr = ro["assets"].toArray();
-        for (const QJsonValue &av : assetArr) {
-            QJsonObject ao = av.toObject();
-            QString name = ao["name"].toString();
-
-            // Accept installer assets in all supported formats:
-            //   .installer.raw      — uncompressed raw image (preferred)
-            //   .installer.raw.zst  — zstd-compressed raw (libarchive decompresses on the fly)
-            //   .installer.img      — gzip-compressed raw image used by older EVE releases (≤12.x);
-            //                         same disk image content as .raw, libarchive decompresses it
-            //   .installer.iso      — ISO image (no config-partition customization)
-            // Kept separately: .installer-net.tar (network boot archive: not for a
-            // drive, but it can be saved as a file with the configuration in it)
-            {
-                const QLatin1String netTarSuffix(".installer-net.tar");
-                if (name.endsWith(netTarSuffix)) {
-                    const QStringList p = name.chopped(netTarSuffix.size()).split(QLatin1Char('.'));
-                    if (p.size() >= 3) {
-                        AssetInfo tar;
-                        tar.arch = p[0];
-                        tar.hypervisor = p[1];
-                        tar.platform = p.mid(2).join(QLatin1Char('.'));
-                        tar.downloadUrl = ao["browser_download_url"].toString();
-                        tar.size = ao["size"].toVariant().toLongLong();
-                        netTarAssets.append(tar);
-                    }
-                    continue;
-                }
+        // Find or create the release
+        ReleaseInfo *rel = nullptr;
+        for (ReleaseInfo &r : _releases)
+            if (r.version == img.version) { rel = &r; break; }
+        if (!rel) {
+            ReleaseInfo r;
+            r.version = img.version;
+            const QRegularExpressionMatch m = ltsTagRe.match(r.version);
+            r.isLts = m.hasMatch();
+            if (r.isLts) {
+                r.verMajor = m.captured(1).toInt();
+                r.verMinor = m.captured(2).toInt();
+                r.verPatch = m.captured(3).toInt();
             }
-            bool isRawZst = name.endsWith(QLatin1String(".installer.raw.zst"));
-            bool isRaw    = !isRawZst && (name.endsWith(QLatin1String(".installer.raw"))
-                                       || name.endsWith(QLatin1String(".installer.img")));
-            bool isIso    = !isRaw && !isRawZst && name.endsWith(QLatin1String(".installer.iso"));
-            if (!isRaw && !isRawZst && !isIso)
-                continue;
+            _releases.append(r);
+            rel = &_releases.last();
+        }
+        const QDateTime date = QDateTime::fromString(o[QLatin1String("release_date")].toString(), Qt::ISODate);
+        if (date.isValid() && (!rel->publishedAt.isValid() || date > rel->publishedAt))
+            rel->publishedAt = date;
 
-            // Determine suffix length to strip to get "{arch}[.{hv}.{platform}]" prefix
-            int suffixLen;
-            if (isRawZst)  suffixLen = QStringLiteral(".installer.raw.zst").length();
-            else if (isIso) suffixLen = QStringLiteral(".installer.iso").length();
-            else if (name.endsWith(QLatin1String(".installer.img")))
-                           suffixLen = QStringLiteral(".installer.img").length();
-            else           suffixLen = QStringLiteral(".installer.raw").length();
-
-            // Modern: {arch}.{hv}.{platform}.installer.*  (≥3 parts)
-            // Legacy:  {arch}.installer.img                (1 part, older EVE ≤12.x)
-            QString prefix = name.chopped(suffixLen);
-            QStringList parts = prefix.split(QLatin1Char('.'));
-            if (parts.isEmpty())
-                continue;
-
-            AssetInfo asset;
-            asset.arch       = parts[0];
-            asset.hypervisor = parts.size() >= 2 ? parts[1] : QStringLiteral("kvm");
-            asset.platform   = parts.size() >= 3 ? parts.mid(2).join(QLatin1Char('.')) : QStringLiteral("generic");
-            asset.downloadUrl = ao["browser_download_url"].toString();
-            asset.size        = ao["size"].toVariant().toLongLong();
-            asset.isIso       = isIso;
-            // .raw.zst is zstd-compressed and .installer.img is gzip-compressed;
-            // for both, the asset size is the compressed size, not the image size.
-            asset.isCompressed = isRawZst
-                              || name.endsWith(QLatin1String(".installer.img"));
-
-            // Sanity-check: a real EVE installer is always >250 MB even when compressed.
-            // Tiny assets in old releases are bootstrap/netboot files, not full disk images.
-            static constexpr qint64 MIN_INSTALLER_BYTES = 250LL * 1024 * 1024; // 250 MB
-            if (asset.size > 0 && asset.size < MIN_INSTALLER_BYTES)
-                continue;
-
-            if (isIso)
-                isoAssets.append(asset);
-
-            // Priority: .raw.zst (1) > .raw / legacy .img (2) > .iso (3)
-            // For each arch/hv/platform combo keep only the highest-priority asset.
-            // The zstd-compressed raw image is preferred over the plain one: it is
-            // the same disk image, a much smaller download, and it is decompressed
-            // on the fly while writing.
-            int newPriority = isRawZst ? 1 : isRaw ? 2 : 3;
-
-            bool replaced = false;
-            for (int i = 0; i < assets.size(); ++i) {
-                if (assets[i].arch == asset.arch
-                    && assets[i].hypervisor == asset.hypervisor
-                    && assets[i].platform == asset.platform) {
-                    // Replace existing only if new asset has higher priority
-                    int existingPriority = assets[i].isIso ? 3
-                                        : assets[i].downloadUrl.endsWith(QLatin1String(".zst")) ? 1 : 2;
-                    if (newPriority < existingPriority)
-                        assets[i] = asset;
-                    replaced = true;
-                    break;
-                }
-            }
-            if (replaced)
-                goto nextAsset;
-
-            assets.append(asset);
-            nextAsset:;
+        // Optional companion files of the same image: the installer ISO and
+        // the network boot archive (installer-net.tar)
+        const QString isoUrl = o[QLatin1String("iso_url")].toString();
+        if (!isoUrl.isEmpty()) {
+            AssetInfo iso = asset;
+            iso.downloadUrl = isoUrl;
+            iso.size = iso.imageSize = jsonSize(o, "iso_size");
+            iso.sha256.clear();
+            iso.isIso = true;
+            iso.isCompressed = false;
+            rel->isoAssets.append(iso);
+        } else if (asset.isIso) {
+            rel->isoAssets.append(asset);
+        }
+        const QString netTarUrl = o[QLatin1String("net_tar_url")].toString();
+        if (!netTarUrl.isEmpty()) {
+            AssetInfo tar = asset;
+            tar.downloadUrl = netTarUrl;
+            tar.size = tar.imageSize = jsonSize(o, "net_tar_size");
+            tar.sha256.clear();
+            tar.isIso = false;
+            tar.isCompressed = false;
+            rel->netTarAssets.append(tar);
         }
 
-        if (assets.isEmpty())
-            continue;   // No installer images for this release — skip
-
-        ReleaseInfo rel;
-        rel.version     = tagName;
-        rel.publishedAt = publishedAt;
-        rel.isLts       = isLts;
-        if (isLts) {
-            rel.verMajor = ltsMatch.captured(1).toInt();
-            rel.verMinor = ltsMatch.captured(2).toInt();
-            rel.verPatch = ltsMatch.captured(3).toInt();
+        // One image per arch/hv/platform. Should the list carry several,
+        // prefer .raw.zst (smallest download) > .raw / legacy .img > .iso.
+        auto priority = [](const AssetInfo &a) {
+            return a.isIso ? 3 : a.downloadUrl.endsWith(QLatin1String(".zst")) ? 1 : 2;
+        };
+        bool merged = false;
+        for (AssetInfo &existing : rel->assets) {
+            if (existing.arch == asset.arch && existing.hypervisor == asset.hypervisor
+                && existing.platform == asset.platform) {
+                if (priority(asset) < priority(existing))
+                    existing = asset;
+                merged = true;
+                break;
+            }
         }
-        rel.assets      = assets;
-        rel.isoAssets   = isoAssets;
-        rel.netTarAssets = netTarAssets;
-        _releases.append(rel);
+        if (!merged)
+            rel->assets.append(asset);
+
+        // The image size is known from the list: no need to read it from the file
+        if (asset.isCompressed && asset.imageSize > 0)
+            _imageSizes.insert(asset.downloadUrl, asset.imageSize);
     }
 
-    qDebug() << "EveReleaseFetcher: parsed page" << _currentPage
-             << "—" << entryCount << "entries," << _releases.size() << "with assets total";
-    return entryCount;
+    // Newest first; the list's own order breaks ties
+    std::stable_sort(_releases.begin(), _releases.end(),
+                     [](const ReleaseInfo &a, const ReleaseInfo &b) {
+                         return a.publishedAt > b.publishedAt;
+                     });
+
+    qDebug() << "EveReleaseFetcher:" << images.size() << "images in" << _releases.size() << "releases";
+    return true;
 }
 
 // ── Property accessors ────────────────────────────────────────────────────────
@@ -632,6 +636,15 @@ bool EveReleaseFetcher::isIsoAsset(const QString &version,
 {
     const AssetInfo *a = findAsset(version, arch, hypervisor, platform);
     return a ? a->isIso : false;
+}
+
+QString EveReleaseFetcher::imageSha256(const QString &version,
+                                       const QString &arch,
+                                       const QString &hypervisor,
+                                       const QString &platform) const
+{
+    const AssetInfo *a = findAsset(version, arch, hypervisor, platform);
+    return a ? QString::fromLatin1(a->sha256) : QString();
 }
 
 bool EveReleaseFetcher::isCompressedAsset(const QString &version,
