@@ -17,13 +17,14 @@ var palettes = {
         alertErrorFg: "#931f1f", alertErrorBg: "#f7e8e8", alertErrorBorder: "#ce8d8d",
         alertInfoFg: "#17448c", alertInfoBg: "#e9eef7", alertInfoBorder: "#8da6ce"
     },
+    // ZFlash dark uses the image picker’s graphite surfaces and soft blue accent.
     "dark": {
         dark: true,
-        background: "#242424", card: "#2e2e2e", foreground: "#e6e6e6", muted: "#333333", mutedForeground: "#a6a6a6", border: "#333333",
-        primary: "#2bbdee", primaryForeground: "#1a1a1a", btnPrimaryHover: "#42c4f0", input: "#333333", inputDisabledFg: "#a6a6a6",
-        sidebarBackground: "#3b3b3b", sidebarForeground: "#d1d1d1", sidebarBorder: "#424242", sidebarPrimary: "#2bbdee",
-        progressBg: "#333333", statusSuspect: "#be9c37",
-        badgeOnlineFg: "#4db391", badgeOnlineBg: "#112720", badgeOnlineBorder: "#255645",
+        background: "#1d2024", card: "#272c32", foreground: "#f1f3f6", muted: "#2c3036", mutedForeground: "#a8b0bc", border: "#303337",
+        primary: "#96d9ef", primaryForeground: "#122128", btnPrimaryHover: "#a6e3f7", input: "#3b4046", inputDisabledFg: "#a8b0bc",
+        sidebarBackground: "#25292e", sidebarForeground: "#ced4dc", sidebarBorder: "#2d3238", sidebarPrimary: "#90d9ec",
+        progressBg: "#363d45", statusSuspect: "#be9c37",
+        badgeOnlineFg: "#92d4bf", badgeOnlineBg: "#112720", badgeOnlineBorder: "#255645",
         badgeErrorFg: "#d59090", badgeErrorBg: "#401c1c", badgeErrorBorder: "#883a3a",
         badgeInfoFg: "#6b99c7", badgeInfoBg: "#152637", badgeInfoBorder: "#2a4d6f",
         alertSuccessFg: "#a6d9c8", alertSuccessBg: "#112720", alertSuccessBorder: "#255645",

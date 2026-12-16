@@ -106,6 +106,9 @@ Item {
     readonly property color neutralBg: accentSoft
     readonly property color neutralBorder: tint(surface, accent, 0.35)
     readonly property color track: colors.progressBg
+    readonly property color fieldLabel: tint(text, muted, 0.45)
+    readonly property color segmentTrack: dark ? tint(bg, "black", 0.22) : track
+    readonly property color segmentSelected: dark ? tint(surface2, text, 0.08) : surface
 
     // === COLORS — role tokens used throughout the QML ===
     readonly property color mainBackgroundColor: bg
